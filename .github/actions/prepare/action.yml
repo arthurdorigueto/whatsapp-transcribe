@@ -4,7 +4,7 @@ description: Node, npm dependencies and the cached WebAssembly engine toolchain.
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: 22
         cache: npm
@@ -13,7 +13,7 @@ runs:
     # toolchain below is not needed at all.
     - name: Cache wasm engine output
       id: wasm-out
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: packages/engine/native/build/out
         key: engine-wasm-out-${{ runner.os }}-${{ hashFiles('packages/engine/native/build.sh', 'packages/engine/native/patches/**', 'packages/engine/native/wrapper/**') }}
@@ -22,7 +22,7 @@ runs:
     # above is missing; keyed on the build script, which holds the pins.
     - name: Cache wasm toolchain
       if: steps.wasm-out.outputs.cache-hit != 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: .cache/engine-wasm
         key: engine-wasm-toolchain-${{ runner.os }}-${{ hashFiles('packages/engine/native/build.sh') }}

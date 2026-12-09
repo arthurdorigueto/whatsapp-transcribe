@@ -1,9 +1,3 @@
-<!--
-Template for the GitHub Release body. The release workflow fills the three
-placeholders for version, zip name and sha256 (envsubst, only these three) and
-appends the automatic changelog (--generate-notes). Edit the text here, not in
-the workflow.
--->
 **Local Transcribe for WhatsApp Web ${VERSION}**: transcribes WhatsApp Web voice messages on your own computer, with no server and no account.
 
 ## Download
