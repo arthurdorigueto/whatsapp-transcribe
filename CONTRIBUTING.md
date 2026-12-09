@@ -50,7 +50,8 @@ The release workflow does not rewrite it: it fails if the tag differs.
    example `0.2.0`. A pre-release suffix works: `1.0.0-rc.1` gives manifest
    `version` `1.0.0` and `version_name` `1.0.0-rc.1`, and the release is
    marked as a pre-release.
-2. Commit it (`chore: release 0.2.0`) and let CI go green.
+2. Add the release to `CHANGELOG.md` (user-visible changes only), commit it
+   together with the version (`chore: release 0.2.0`) and let CI go green.
 3. Tag that commit `v0.2.0` (the tag is the version with a `v`).
 4. Push the tag: `git push origin v0.2.0`. The workflow builds the zip and
    creates the GitHub Release. Only a tag with a `-` suffix is a pre-release.
