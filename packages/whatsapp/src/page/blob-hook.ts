@@ -13,6 +13,8 @@
  * mutes whatever it had to start.
  */
 
+import { copyBytes, isArrayBufferLike, isBlobLike, readBlobBytes } from '../realm';
+
 interface BlobEntry {
   readonly blob: Blob;
   readonly createdAt: number;
@@ -61,22 +63,8 @@ function prune(state: HookState, now: number): void {
   state.decoded = state.decoded.filter((entry) => now - entry.createdAt <= BLOB_TTL_MS).slice(-MAX_DECODED);
 }
 
-function readBlob(win: Window, blob: Blob): Promise<ArrayBuffer> {
-  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const Ctor = (win as Window & { FileReader?: typeof FileReader }).FileReader;
-    if (Ctor === undefined) {
-      reject(new Error('blob_reader_unavailable'));
-      return;
-    }
-    const reader = new Ctor();
-    reader.onerror = () => reject(new Error('blob_read_failed'));
-    reader.onload = () => {
-      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
-      else reject(new Error('blob_read_failed'));
-    };
-    reader.readAsArrayBuffer(blob);
-  });
+async function readBlob(win: Window, blob: Blob): Promise<ArrayBuffer> {
+  return (await readBlobBytes(blob, win)).buffer;
 }
 
 function settle(state: HookState, value: CapturedAudio | null): void {
@@ -121,7 +109,7 @@ export function installBlobHook(win: Window): void {
     if (typeof originalCreate === 'function') {
       urlApi.createObjectURL = function patchedCreateObjectURL(object: Blob | MediaSource): string {
         const url = originalCreate.call(urlApi, object);
-        if (object instanceof Object && typeof (object as Blob).size === 'number') {
+        if (isBlobLike(object)) {
           const blob = object as Blob;
           state.blobs.set(url, { blob, createdAt: Date.now() });
         }
@@ -180,9 +168,9 @@ export function installBlobHook(win: Window): void {
         buffer: ArrayBuffer,
         ...rest: readonly unknown[]
       ): Promise<AudioBuffer> {
-        if (state.armed !== null && buffer instanceof ArrayBuffer && buffer.byteLength <= 64 * 1024 * 1024) {
+        if (state.armed !== null && isArrayBufferLike(buffer) && buffer.byteLength <= 64 * 1024 * 1024) {
           try {
-            state.decoded.push({ bytes: buffer.slice(0), createdAt: Date.now() });
+            state.decoded.push({ bytes: copyBytes(buffer).buffer, createdAt: Date.now() });
             state.decoded = state.decoded.slice(-MAX_DECODED);
           } catch {
             // ignore

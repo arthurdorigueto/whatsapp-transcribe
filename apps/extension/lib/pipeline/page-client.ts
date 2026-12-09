@@ -25,6 +25,7 @@ import {
   type TranscriptRecord,
   type VoiceMessageRef,
 } from '@whatsapp-transcribe/core';
+import { readBlobBytes } from '@whatsapp-transcribe/whatsapp';
 import { createRpcPeerFromPort } from './peer';
 
 export interface TranscribeOptions {
@@ -120,7 +121,9 @@ export class PageClient {
     const { message, audio, signal } = options;
     if (signal?.aborted) throw new AppError('cancelled', 'Upload cancelled');
 
-    const bytes = new Uint8Array(await audio.arrayBuffer());
+    // Own-realm copy: in Firefox `Blob.arrayBuffer()` returns a foreign buffer
+    // whose views cannot be sliced (see `realm.ts` in the whatsapp package).
+    const bytes = await readBlobBytes(audio);
     const mimeType = baseMimeType(audio.type === '' ? 'audio/ogg' : audio.type);
     const { totalChunks, chunks } = encodeAudioChunks(bytes);
 

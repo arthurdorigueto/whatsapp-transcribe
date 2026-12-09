@@ -8,3 +8,4 @@
 
 export { createWhatsAppAdapter } from './adapter.js';
 export { mountPageBridge, installBlobHook, createBridgeChannel } from './page/index.js';
+export { copyBytes, errorMessage, readBlobBytes } from './realm.js';

@@ -13,6 +13,8 @@
  * because the page bundle must stay small and cannot assume extension APIs.
  */
 
+import { errorMessage } from '../realm';
+
 export const BRIDGE_SOURCE = 'whatsapp-transcribe:wa-bridge' as const;
 export const BRIDGE_VERSION = 1;
 
@@ -107,10 +109,8 @@ export function toBridgeFailure(error: unknown): BridgeFailure {
   if (error instanceof BridgeError) {
     return { code: error.code, message: error.message };
   }
-  if (error instanceof Error && error.message.length > 0) {
-    return { code: 'internal', message: error.message.slice(0, 300) };
-  }
-  return { code: 'internal', message: 'Bridge handler failed' };
+  // Duck-typed: an error raised by another realm is not `instanceof Error`.
+  return { code: 'internal', message: errorMessage(error, 'Bridge handler failed') };
 }
 
 const WORLDS: readonly BridgeWorld[] = ['page', 'content'];

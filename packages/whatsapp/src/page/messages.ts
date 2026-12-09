@@ -30,6 +30,7 @@ import {
   type MsgKeyModule,
 } from './modules';
 import type { ChatIdentity } from './idb';
+import { copyBytes, isBinary, isBlobLike, readBlobBytes } from '../realm';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -248,35 +249,13 @@ function filehashOf(model: unknown): string | null {
   );
 }
 
-function isBlobLike(value: unknown): value is Blob {
-  if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as Blob;
-  return (
-    typeof candidate.size === 'number' &&
-    typeof candidate.type === 'string' &&
-    typeof candidate.slice === 'function'
-  );
-}
-
-function isBinary(value: unknown): value is ArrayBuffer | ArrayBufferView {
-  return (
-    value instanceof ArrayBuffer ||
-    (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(value))
-  );
-}
 
 async function toBlob(win: Window, value: unknown, mimeType: string): Promise<Blob | null> {
   const resolved = await Promise.resolve(value);
   if (isBlobLike(resolved)) return resolved;
   if (isBinary(resolved)) {
     // The page's own Blob constructor: this code runs in the MAIN world.
-    if (resolved instanceof ArrayBuffer) return new Blob([resolved], { type: mimeType });
-    const view = resolved as ArrayBufferView;
-    const copy = new ArrayBuffer(view.byteLength);
-    new Uint8Array(copy).set(
-      new Uint8Array(view.buffer as ArrayBuffer, view.byteOffset, view.byteLength),
-    );
-    return new Blob([copy], { type: mimeType });
+    return new Blob([copyBytes(resolved)], { type: mimeType });
   }
   const record = asRecord(resolved);
   if (record === null) return null;
@@ -450,23 +429,8 @@ async function downloadWithManager(
   return null;
 }
 
-function readBlobAsArrayBuffer(win: Window, blob: Blob): Promise<ArrayBuffer> {
-  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const FileReaderCtor = (win as Window & { FileReader?: typeof FileReader }).FileReader;
-    if (FileReaderCtor === undefined) {
-      reject(new Error('blob_reader_unavailable'));
-      return;
-    }
-    const reader = new FileReaderCtor();
-    reader.onerror = () => reject(new Error('blob_read_failed'));
-    reader.onload = () => {
-      const result = reader.result;
-      if (result instanceof ArrayBuffer) resolve(result);
-      else reject(new Error('blob_read_failed'));
-    };
-    reader.readAsArrayBuffer(blob);
-  });
+async function readBlobAsArrayBuffer(win: Window, blob: Blob): Promise<ArrayBuffer> {
+  return (await readBlobBytes(blob, win)).buffer;
 }
 
 function wait(ms: number): Promise<void> {

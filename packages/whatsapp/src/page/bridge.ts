@@ -22,6 +22,7 @@ import {
   readMessageAudio,
   toModelMessageRef,
 } from './messages';
+import { copyBytes, readBlobBytes } from '../realm';
 import { createSerialQueue, type SerialQueue } from './serial';
 import { captureAudioForRow, installBlobHook, readCachedBlob } from './blob-hook';
 import {
@@ -53,8 +54,9 @@ interface PageBridgeState {
   readonly options: PageBridgeOptions;
 }
 
-function encodeBase64(win: Window, bytes: ArrayBuffer): string {
-  const view = new Uint8Array(bytes);
+function encodeBase64(win: Window, bytes: ArrayBuffer | ArrayBufferView): string {
+  // Own-realm copy: slicing a foreign view throws in Firefox (see ../realm).
+  const view = copyBytes(bytes);
   const chunk = 0x8_000;
   let binary = '';
   for (let index = 0; index < view.length; index += chunk) {
@@ -284,7 +286,7 @@ async function handleBlobGet(state: PageBridgeState, params: { url: string }): P
   const blob = readCachedBlob(state.win, params.url);
   if (blob === null) throw new BridgeError('media_not_found', 'blob is no longer available');
   const audio = await state.queue.run(async () => {
-    const bytes = await blob.arrayBuffer();
+    const bytes = await readBlobBytes(blob, state.win);
     return { bytes, mimeType: blob.type.length > 0 ? blob.type : 'audio/ogg' };
   });
   return {

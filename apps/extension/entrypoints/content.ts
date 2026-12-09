@@ -15,7 +15,7 @@ import {
   type WhatsAppAdapter,
   type WhatsAppAdapterOptions,
 } from '@whatsapp-transcribe/core';
-import { createWhatsAppAdapter } from '@whatsapp-transcribe/whatsapp';
+import { createWhatsAppAdapter, errorMessage } from '@whatsapp-transcribe/whatsapp';
 import { createBrowserQueueChannel } from '../lib/auto-transcribe/browser-channel';
 import {
   createQueueRunner,
@@ -231,7 +231,7 @@ export default defineContentScript({
         if (ref === null) return;
         safeRender(ref, {
           status: 'error',
-          message: error instanceof Error ? error.message : 'Falha ao transcrever o áudio',
+          message: errorMessage(error, 'Falha ao transcrever o áudio'),
         });
       },
     });

@@ -74,6 +74,27 @@ const dump = await adapter.enumerateVoiceMessages({
 (`refactor(core): ...`) because a shadow-root button is invisible to the content
 script; it is the only path from the user's click to the pipeline.
 
+## Firefox: values that cross realms
+
+In Firefox the page, the MAIN-world bridge and the isolated content script live
+in different compartments. Foreign values are not `instanceof` our built-ins,
+and anything that reads `.constructor` throws
+`Permission denied to access property "constructor"`. In practice,
+`Blob.arrayBuffer()` returns a buffer whose typed-array views cannot be
+`slice`d or `subarray`d (the species lookup reads `.constructor`), which broke
+every upload. Rules, all in `src/realm.ts`:
+
+- Never `instanceof` a built-in (`ArrayBuffer`, `Blob`, `Error`); use
+  `Object.prototype.toString` or duck typing (`isArrayBufferLike`, `isBlobLike`,
+  `errorMessage`).
+- Copy foreign bytes into memory of the current realm (`copyBytes`,
+  `readBlobBytes`: `new Uint8Array(n).set(view)` never reads `.constructor`)
+  before slicing or encoding them.
+- The bridge between worlds stays plain JSON over `window.postMessage`.
+
+`src/realm.test.ts` simulates this with `vm` contexts (real foreign realms) and
+views whose `constructor` getter throws.
+
 ## Verification status
 
 - `npm run typecheck`, `npm test` (22 tests in this package) and

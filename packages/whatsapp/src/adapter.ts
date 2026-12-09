@@ -21,6 +21,7 @@ import type {
   WhatsAppAdapterOptions,
 } from '@whatsapp-transcribe/core';
 import { AppError, isAppError } from '@whatsapp-transcribe/core';
+import { errorMessage } from './realm';
 import type { ChatIdentity } from './page/idb';
 import type { BridgeModules, PageBridgeClient } from './content/bridge-client';
 import { createPageBridgeClient } from './content/bridge-client';
@@ -239,7 +240,7 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
     } catch (error) {
       setState(ref.messageId, {
         status: 'error',
-        message: error instanceof Error ? error.message : 'Falha ao iniciar a transcrição.',
+        message: errorMessage(error, 'Falha ao iniciar a transcrição.'),
       });
     }
   }

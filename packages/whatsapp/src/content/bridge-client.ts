@@ -9,6 +9,7 @@
 
 import type { ChatListEntry, ChatSummary, VoiceMessageRef } from '@whatsapp-transcribe/core';
 import { AppError, base64ToBytes, isSupportedAudioMimeType } from '@whatsapp-transcribe/core';
+import { errorMessage } from '../realm';
 import {
   BridgeError,
   createBridgeChannel,
@@ -106,7 +107,7 @@ function failureFrom(error: unknown): AppError {
     return new AppError(code, error.message, { cause: error });
   }
   if (error instanceof AppError) return error;
-  return new AppError('internal', error instanceof Error ? error.message : 'Bridge request failed', {
+  return new AppError('internal', errorMessage(error, 'Bridge request failed'), {
     cause: error,
   });
 }
