@@ -9,10 +9,12 @@
  * fragment only holds what WXT cannot infer.
  */
 
+import { PRODUCT_NAME } from '../product';
+
 export function uiManifest() {
   return {
     action: {
-      default_title: 'Transcrição local do WhatsApp',
+      default_title: PRODUCT_NAME,
     },
   };
 }

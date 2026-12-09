@@ -21,6 +21,7 @@ import {
   type UiHandshake,
 } from '@whatsapp-transcribe/core';
 import type { QueueChannel } from '../auto-transcribe/channel';
+import { PRODUCT_NAME } from '../product';
 import { copyText, downloadFile } from './browser-actions';
 import { confirmDialog } from './components';
 import { connectRuntimeUi, type UiTransport } from './client';
@@ -635,7 +636,7 @@ export function mountApp(root: HTMLElement, options: MountOptions): MountedApp {
     h(
       'div',
       { class: 'brand' },
-      h('h1', { class: 'brand__title', text: 'WhatsApp Transcribe' }),
+      h('h1', { class: 'brand__title', text: PRODUCT_NAME }),
       h('span', { class: 'brand__tag', text: '100% local' }),
     ),
     h('div', { class: 'app__tools' }, themeButton),

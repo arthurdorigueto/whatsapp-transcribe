@@ -1,5 +1,6 @@
 import { defineConfig } from 'wxt';
 import { EXTENSION_KEY } from './lib/manifest-key';
+import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from './lib/product';
 import { pipelineManifest } from './lib/pipeline/manifest';
 import { uiManifest } from './lib/ui/manifest';
 
@@ -21,9 +22,8 @@ export default defineConfig({
   // Firefox defaults to MV2 in WXT; both targets must ship MV3.
   manifestVersion: 3,
   manifest: ({ browser }) => ({
-    name: 'Transcrição local do WhatsApp',
-    description:
-      'Transcreve as mensagens de voz do WhatsApp Web no seu computador, sem enviar áudio para nenhum servidor.',
+    name: PRODUCT_NAME,
+    description: PRODUCT_DESCRIPTION,
     ...pipelineManifest(browser),
     ...uiManifest(),
     ...(browser === 'chrome' ? { key: EXTENSION_KEY } : {}),

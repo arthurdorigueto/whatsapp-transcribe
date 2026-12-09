@@ -72,7 +72,7 @@ Para gerar também a versão do Firefox: `npm run build` (saída em
 2. Ligue o **Modo do desenvolvedor** (canto superior direito).
 3. Clique em **Carregar sem compactação** (*Load unpacked*).
 4. Escolha a pasta `apps/extension/.output/chrome-mv3` (a que tem o `manifest.json` dentro).
-5. Opcional: clique no ícone de peça de quebra-cabeça e fixe **Transcrição local do WhatsApp** na barra.
+5. Opcional: clique no ícone de peça de quebra-cabeça e fixe **Local Transcribe for WhatsApp Web** na barra.
 
 Se o Chrome reclamar de "extensão em modo de desenvolvedor" ao abrir o navegador, é
 esperado: a extensão não vem da Chrome Web Store.

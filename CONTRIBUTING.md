@@ -39,6 +39,24 @@ describes the packages, the message flow and the contracts in
 Before opening a pull request: `npm run typecheck && npm test`, plus
 `npm run build:chrome` when you touched the extension.
 
+## Releasing
+
+The version in `apps/extension/package.json` (the one WXT copies into the
+manifest) is the source of truth, and the root `package.json` must match it.
+The release workflow does not rewrite it: it fails if the tag differs.
+
+1. Bump the version in `package.json` and `apps/extension/package.json`
+   (and the two matching entries at the top of `package-lock.json`), for
+   example `0.2.0`. A pre-release suffix works: `1.0.0-rc.1` gives manifest
+   `version` `1.0.0` and `version_name` `1.0.0-rc.1`, and the release is
+   marked as a pre-release.
+2. Commit it (`chore: release 0.2.0`) and let CI go green.
+3. Tag that commit `v0.2.0` (the tag is the version with a `v`).
+4. Push the tag: `git push origin v0.2.0`. The workflow builds the zip and
+   creates the GitHub Release. Only a tag with a `-` suffix is a pre-release.
+
+The product name and description live in `apps/extension/lib/product.ts`.
+
 ## WhatsApp Web changes
 
 The extension relies on WhatsApp Web internals that are unofficial and change

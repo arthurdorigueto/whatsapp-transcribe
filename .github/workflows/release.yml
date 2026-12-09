@@ -35,11 +35,20 @@ jobs:
 
       - uses: ./.github/actions/prepare
 
-      # Only this CI checkout is modified: the manifest version comes from the tag.
-      - name: Set the extension version
+      # The version lives in the repository (the maintainer bumps and commits it
+      # before tagging, see CONTRIBUTING.md); the tag must agree with it.
+      - name: Check the tag against the committed version
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: npm pkg set version="$VERSION" --workspace @whatsapp-transcribe/extension
+        run: |
+          set -euo pipefail
+          for f in package.json apps/extension/package.json; do
+            have="$(node -p "require('./$f').version")"
+            if [ "$have" != "$VERSION" ]; then
+              echo "::error::$f is at version $have but the tag is v$VERSION. Bump the version, commit, then tag again."
+              exit 1
+            fi
+          done
 
       - name: Build Chrome extension
         run: npm run build:chrome
@@ -58,8 +67,11 @@ jobs:
           unzip -p "$out/$name" manifest.json > /tmp/manifest.json
           node -e '
             const m = JSON.parse(require("fs").readFileSync("/tmp/manifest.json", "utf8"));
-            const want = process.env.VERSION.split("-")[0];
+            const full = process.env.VERSION;
+            const want = full.split("-")[0];
             if (m.version !== want) { console.error(`manifest version ${m.version} != ${want}`); process.exit(1); }
+            // A prerelease (1.0.0-rc.1) keeps the full string in version_name.
+            if (full !== want && m.version_name !== full) { console.error(`manifest version_name ${m.version_name} != ${full}`); process.exit(1); }
           '
           (cd "$out" && sha256sum "$name" > "$name.sha256")
           ls -l "$out"
