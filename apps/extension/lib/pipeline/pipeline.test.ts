@@ -59,6 +59,8 @@ function createEngineClient(engine = createFakeEngine()): EngineClient {
   };
 }
 
+type PipelineServiceExporter = ConstructorParameters<typeof PipelineService>[0]['createExporter'];
+
 interface Harness {
   readonly service: PipelineService;
   readonly client: PageClient;
@@ -67,7 +69,7 @@ interface Harness {
   readonly settings: ReturnType<typeof createSettingsStore>;
 }
 
-function createHarness(engine?: TranscriptionEngine): Harness {
+function createHarness(engine?: TranscriptionEngine, createExporter?: () => never | { format: 'txt'; extension: string; mimeType: string; serialize: () => string }): Harness {
   const link = createLocalInferenceLink(
     (channel) => {
       serveInferenceHost(channel, {
@@ -92,9 +94,11 @@ function createHarness(engine?: TranscriptionEngine): Harness {
     settings,
     transcripts,
     version: 'test',
-    createExporter: () => {
-      throw new AppError('not_implemented', 'exporters are another agent\'s surface');
-    },
+    createExporter:
+      (createExporter as PipelineServiceExporter | undefined) ??
+      (() => {
+        throw new AppError('not_implemented', 'exporters are another agent\'s surface');
+      }),
   });
 
   const [pagePort, backgroundPort] = createPortPair();
@@ -195,6 +199,53 @@ describe('pipeline end to end (fake engine, real RPC hops)', () => {
     expect(status?.state).toBe('completed');
     expect(status?.transcribed).toBe(2);
     expect(status?.failed).toBe(1);
+    harness.client.dispose();
+    harness.link.dispose();
+  });
+
+  it('hands the finished dump file to the tab that ran it, popup open or not', async () => {
+    const harness = createHarness(undefined, () => ({
+      format: 'txt',
+      extension: 'txt',
+      mimeType: 'text/plain',
+      serialize: () => 'conteudo do arquivo',
+    }));
+    await harness.client.ping();
+    await harness.transcripts.put({
+      id: 't1',
+      chatId: 'chat-1',
+      chatTitle: 'Chat',
+      messageId: 'msg-1',
+      senderName: 'Ana',
+      sentAt: '2026-01-01T10:00:00.000Z',
+      outgoing: false,
+      createdAt: '2026-01-01T10:05:00.000Z',
+      text: 'oi',
+      segments: [],
+      language: 'pt',
+      durationMs: 1_000,
+      inferenceMs: 10,
+      modelId: 'fake',
+    });
+    const files: Array<{ dumpId: string; contents: string; filename: string }> = [];
+    harness.client.on('dump.file', ({ dumpId, file }) =>
+      files.push({ dumpId, contents: file.contents, filename: file.filename }),
+    );
+
+    const started = await harness.service.startDump({ chatId: 'chat-1' });
+    const finished = await harness.client.reportDumpFinished({
+      dumpId: started.dumpId,
+      voiceMessagesFound: 1,
+      processed: 1,
+      transcribed: 1,
+      failed: 0,
+      cancelled: false,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(finished.exportQueued).toBe(true);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ dumpId: started.dumpId, contents: 'conteudo do arquivo' });
+    expect(files[0]?.filename).toMatch(/\.txt$/);
     harness.client.dispose();
     harness.link.dispose();
   });

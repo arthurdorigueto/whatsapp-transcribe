@@ -72,6 +72,35 @@ export interface ChatEnumerationResult {
   readonly reachedStart: boolean;
 }
 
+/**
+ * One entry of {@link WhatsAppAdapter.listChats}. Read from the web client's own
+ * chat collection, so it works without opening or switching any conversation.
+ */
+export interface ChatListEntry {
+  /** WhatsApp chat id (JID); opaque to everything outside the adapter. */
+  readonly chatId: string;
+  /** Display name, only so the extension UI can label a group. Never logged. */
+  readonly title: string | null;
+  readonly isGroup: boolean;
+  /** Last activity of the chat, epoch milliseconds (`0` when unknown). */
+  readonly lastActivityMs: number;
+}
+
+export interface ListChatsOptions {
+  /** Only chats with activity at or after this epoch (ms). */
+  readonly sinceMs?: number;
+  /** Cap on returned chats (newest first). */
+  readonly limit?: number;
+}
+
+export interface ScanChatOptions {
+  /** Voice notes sent before this epoch (ms) are not needed. */
+  readonly sinceMs: number;
+  /** Stop after this many voice notes. */
+  readonly maxVoiceMessages?: number;
+  readonly signal?: AbortSignal;
+}
+
 export type InlineTranscriptState =
   | { readonly status: 'pending' }
   | { readonly status: 'error'; readonly message: string }
@@ -147,6 +176,20 @@ export interface WhatsAppAdapter {
    *  - it restores the scroll position when it finishes.
    */
   enumerateVoiceMessages(options?: ChatEnumerationOptions): Promise<ChatEnumerationResult>;
+  /**
+   * Lists the chats of the account (groups and individual chats, never status,
+   * broadcast lists or channels), newest activity first. Reads the web client's
+   * local data only. Rejects with `unsupported_audio` when the page modules are
+   * not available (DOM fallback), since the DOM cannot list chats that are not
+   * on screen.
+   */
+  listChats(options?: ListChatsOptions): Promise<readonly ChatListEntry[]>;
+  /**
+   * Voice notes of *any* chat sent since `sinceMs`, newest first, read from the
+   * local message database. It does not open the chat, scroll or touch the UI.
+   * Rejects like {@link listChats} when the page modules are missing.
+   */
+  scanChat(chat: ChatListEntry, options: ScanChatOptions): Promise<readonly VoiceMessageRef[]>;
   /**
    * Reads the encoded audio (OGG/Opus) of a voice note, working for any ref the
    * adapter produced, mounted or not. Must reject with `unsupported_audio` when

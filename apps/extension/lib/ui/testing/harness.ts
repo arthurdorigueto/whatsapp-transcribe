@@ -92,6 +92,7 @@ function createHarnessQueue(): QueueChannel {
       },
     ],
     blocked: null,
+    scan: null,
     failed: [],
     updatedAt: '2026-12-08T17:59:00.000Z',
   };

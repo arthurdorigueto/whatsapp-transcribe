@@ -744,9 +744,9 @@ export function mountApp(root: HTMLElement, options: MountOptions): MountedApp {
     });
     on('dump.completed', ({ status, file }) => {
       store.set((state) => withDump(state, status));
-      if (file !== null) {
-        downloadFile(file);
-      } else {
+      // The file itself is saved by the WhatsApp tab that ran the dump (the
+      // popup may be closed by now); here it only needs to say when nothing came out.
+      if (file === null) {
         fail('dump', 'Conversa concluída, mas nenhuma mensagem de voz foi transcrita.');
       }
     });

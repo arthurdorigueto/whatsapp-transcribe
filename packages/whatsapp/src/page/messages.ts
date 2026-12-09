@@ -57,6 +57,8 @@ export interface MessageIds {
 const AUDIO_TYPES = new Set(['ptt', 'audio']);
 const SERIALIZED_ID = /^(true|false)_([^_]+@[^_]+)_([^_]+)/;
 const PAGE_SIZE = 500;
+/** Smaller pages for a windowed scan: most chats only have a few recent messages. */
+const SCAN_PAGE_SIZE = 100;
 const BLOB_RETRY_ATTEMPTS = 3;
 const BLOB_RETRY_DELAY_MS = 120;
 
@@ -542,6 +544,16 @@ export interface MessageListParams {
   readonly chatId: string;
   readonly maxMessages: number;
   readonly loadOlder?: boolean;
+  /**
+   * Stop paging once a page reaches messages older than this epoch (ms), and do
+   * not return anything older. Lets a scan read only the recent window.
+   */
+  readonly sinceMs?: number;
+  /**
+   * Read the local database only: never ask the chat to load earlier messages
+   * (which may reach for the network and mutates the open conversation).
+   */
+  readonly localOnly?: boolean;
 }
 
 export interface MessageListResult {
@@ -678,6 +690,7 @@ async function searchConversation(
   chat: unknown,
   into: Map<string, unknown>,
   maxMessages: number,
+  sinceMs?: number,
 ): Promise<{ reachedStart: boolean; truncated: boolean }> {
   const search = context.search ?? null;
   if (search === null) return { reachedStart: false, truncated: false };
@@ -709,7 +722,7 @@ async function searchConversation(
 
   while (pending > 0 && guard < 200) {
     guard += 1;
-    const count = Math.min(PAGE_SIZE, pending);
+    const count = Math.min(sinceMs === undefined ? PAGE_SIZE : SCAN_PAGE_SIZE, pending);
     let result: unknown;
     try {
       result = await Promise.resolve(find.call(search, { anchor, count, direction: 'before' }));
@@ -731,6 +744,15 @@ async function searchConversation(
       }
     }
     pending = maxMessages - into.size;
+
+    // The window is fully covered once a page reaches back past its start.
+    if (sinceMs !== undefined && page.messages.some((record) => {
+      const at = timestampOf(record);
+      return at > 0 && at < sinceMs;
+    })) {
+      reachedStart = true;
+      break;
+    }
 
     const first = page.messages[0];
     const firstId = nested(first, 'id');
@@ -786,7 +808,7 @@ export async function listChatMessages(
   if (params.loadOlder === true) {
     const loadEarlier = asFunction(nested(chat, 'loadEarlierMsgs'));
     const moduleLoad = asFunction(valueOf(asRecord(context.chatLoad) ?? {}, 'loadEarlierMsgs'));
-    for (const loader of [loadEarlier, moduleLoad]) {
+    for (const loader of params.localOnly === true ? [] : [loadEarlier, moduleLoad]) {
       if (loader === null) continue;
       try {
         await Promise.resolve(loader.call(loader === moduleLoad ? context.chatLoad : chat));
@@ -796,12 +818,15 @@ export async function listChatMessages(
     }
 
     const merged = new Map(loaded);
-    const outcome = await searchConversation(context, chat, merged, params.maxMessages);
+    const outcome = await searchConversation(context, chat, merged, params.maxMessages, params.sinceMs);
     truncated = outcome.truncated;
 
     const hydrated = new Map<string, unknown>();
     for (const [key, record] of merged) hydrated.set(key, hydrate(collections, context.msgKey ?? null, record));
-    const ordered = [...hydrated.values()].sort((left, right) => timestampOf(left) - timestampOf(right));
+    const since = params.sinceMs;
+    const ordered = [...hydrated.values()]
+      .filter((model) => since === undefined || timestampOf(model) >= since)
+      .sort((left, right) => timestampOf(left) - timestampOf(right));
     const limited = ordered.slice(-params.maxMessages);
     return {
       messages: limited,
@@ -864,4 +889,54 @@ export function findMessage(
     }
   }
   return null;
+}
+
+
+// ---------------------------------------------------------------------------
+// Chat list
+// ---------------------------------------------------------------------------
+
+export interface ChatListItem {
+  readonly chatId: string;
+  readonly title: string | null;
+  readonly isGroup: boolean;
+  readonly lastActivityMs: number;
+}
+
+/** Servers that hold real conversations; status, broadcast and channels are not. */
+function chatKind(jid: string): 'group' | 'direct' | null {
+  const at = jid.lastIndexOf('@');
+  if (at < 0) return null;
+  const server = jid.slice(at + 1);
+  if (server === 'g.us') return 'group';
+  if (server === 'c.us' || server === 'lid' || server === 's.whatsapp.net') return 'direct';
+  return null;
+}
+
+/**
+ * Chats of the account from the web client's chat collection, newest activity
+ * first. Never opens or modifies a chat.
+ */
+export function listChats(
+  collections: CollectionsModule,
+  options: { sinceMs?: number; limit?: number } = {},
+): ChatListItem[] {
+  const items: ChatListItem[] = [];
+  for (const chat of modelsOf(collections.Chat)) {
+    const chatId = jidToString(nested(chat, 'id'));
+    if (chatId === null) continue;
+    const kind = chatKind(chatId);
+    if (kind === null) continue;
+    if (nested(chat, 'isNewsletter') === true || nested(chat, 'isBroadcast') === true) continue;
+    const lastActivityMs = timestampOf(chat);
+    if (options.sinceMs !== undefined && lastActivityMs < options.sinceMs) continue;
+    items.push({
+      chatId,
+      title: titleFromChat(chat),
+      isGroup: kind === 'group',
+      lastActivityMs,
+    });
+  }
+  items.sort((left, right) => right.lastActivityMs - left.lastActivityMs);
+  return options.limit === undefined ? items : items.slice(0, Math.max(0, options.limit));
 }

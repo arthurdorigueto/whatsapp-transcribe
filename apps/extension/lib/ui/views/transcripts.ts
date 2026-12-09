@@ -195,7 +195,7 @@ export function createTranscriptsView(ctx: ViewContext): View {
       { class: 'card__body' },
       h('p', {
         class: 'card__lead',
-        text: 'A extensão percorre o histórico da conversa, transcreve cada mensagem de voz uma de cada vez e no fim baixa um arquivo com tudo. Pode demorar; dá para cancelar.',
+        text: 'A extensão percorre o histórico da conversa, transcreve cada mensagem de voz uma de cada vez e no fim a aba do WhatsApp salva um arquivo com tudo na sua pasta de Downloads, mesmo que você feche este painel. A aba do WhatsApp precisa continuar aberta e a conversa escolhida precisa estar aberta nela. Mensagens que já foram transcritas não são refeitas. Pode demorar; dá para cancelar.',
       }),
       h(
         'div',

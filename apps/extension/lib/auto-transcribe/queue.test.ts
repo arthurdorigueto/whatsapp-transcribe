@@ -291,9 +291,14 @@ describe('controls', () => {
     expect(parseControl({ paused: true, clearedAt: '2026-12-09T20:00:00.000Z' })).toEqual({
       paused: true,
       clearedAt: '2026-12-09T20:00:00.000Z',
+      retryRequestedAt: null,
       updatedAt: new Date(0).toISOString(),
     });
     expect(parseControl({ paused: true, clearedAt: 42 }).clearedAt).toBeNull();
+    expect(parseControl({ retryRequestedAt: '2026-12-09T20:00:00.000Z' }).retryRequestedAt).toBe(
+      '2026-12-09T20:00:00.000Z',
+    );
+    expect(parseControl({ retryRequestedAt: 7 }).retryRequestedAt).toBeNull();
   });
 
   it('keeps paused when set to the same value', () => {

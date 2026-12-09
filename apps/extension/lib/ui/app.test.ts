@@ -268,3 +268,108 @@ describe('errors are inline, never floating', () => {
     expect(document.querySelector('.inline-error')).toBeNull();
   });
 });
+
+describe('transcripts page controls, end to end through the app', () => {
+  let mounted: MountedApp | null = null;
+  const saved: Array<{ blob: Blob; name: string }> = [];
+
+  afterEach(() => {
+    mounted?.dispose();
+    mounted = null;
+    saved.length = 0;
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  async function open(): Promise<ReturnType<typeof createFakeUi>> {
+    const urls = new Map<string, Blob>();
+    (URL as unknown as { createObjectURL: (blob: Blob) => string }).createObjectURL = (blob) => {
+      const url = `blob:test/${urls.size}`;
+      urls.set(url, blob);
+      return url;
+    };
+    (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => undefined;
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      const blob = urls.get(this.href);
+      if (blob !== undefined) saved.push({ blob, name: this.download });
+    });
+    const ui = createFakeUi({ latencyMs: 0, tickMs: 1000, scenario: 'mixed' });
+    const root = document.createElement('div');
+    document.body.append(root);
+    mounted = mountApp(root, { transport: ui });
+    await waitFor(() => document.querySelectorAll('.chat-group').length > 0);
+    return ui;
+  }
+
+  function button(label: string | RegExp): HTMLButtonElement {
+    const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) =>
+      typeof label === 'string' ? entry.textContent === label : label.test(entry.textContent ?? ''),
+    );
+    if (found === undefined) throw new Error(`button ${String(label)} not found`);
+    return found;
+  }
+
+  it('downloads the saved transcripts in every export format', async () => {
+    await open();
+    const formatSelect = [...document.querySelectorAll<HTMLSelectElement>('.toolbar select')].find((select) =>
+      [...select.options].some((option) => option.value === 'srt'),
+    );
+    if (formatSelect === undefined) throw new Error('format select not found');
+    const bodies: Record<string, string> = {};
+    for (const format of ['txt', 'srt', 'vtt', 'json', 'md']) {
+      formatSelect.value = format;
+      formatSelect.dispatchEvent(new Event('change'));
+      button(`Baixar todas (${format})`).click();
+      await waitFor(() => saved.length > Object.keys(bodies).length);
+      const file = saved[saved.length - 1];
+      expect(file?.name.endsWith(`.${format}`)).toBe(true);
+      bodies[format] = (await file?.blob.text()) ?? '';
+      expect(bodies[format]?.length).toBeGreaterThan(10);
+    }
+    expect(bodies['json']?.trim().startsWith('{') || bodies['json']?.trim().startsWith('[')).toBe(true);
+    expect(bodies['srt']).toContain('-->');
+    expect(bodies['vtt']?.startsWith('WEBVTT')).toBe(true);
+  });
+
+  it('copies everything as text, in the order of the list', async () => {
+    await open();
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    button('Copiar tudo').click();
+    await waitFor(() => written.length > 0);
+    expect(written[0]?.length).toBeGreaterThan(10);
+  });
+
+  it('filters by search and clears every transcript after confirming', async () => {
+    const ui = await open();
+    const total = ui.snapshot().transcripts;
+    expect(total).toBeGreaterThan(0);
+
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]');
+    if (search === null) throw new Error('search not found');
+    search.value = 'zzz-nada-assim-zzz';
+    search.dispatchEvent(new Event('input'));
+    await waitFor(() => document.querySelectorAll('.chat-group').length === 0);
+    expect(document.body.textContent).toContain('Nada encontrado com essa busca.');
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    await waitFor(() => document.querySelectorAll('.chat-group').length > 0);
+
+    button('Limpar tudo').click();
+    await waitFor(() => document.querySelector('.dialog') !== null);
+    confirmDialogButton('Apagar').click();
+    await waitFor(() => ui.snapshot().transcripts === 0);
+    await waitFor(() => document.querySelectorAll('.chat-group').length === 0);
+  });
+
+  it('shows the offline banner when the extension connection drops', async () => {
+    const ui = await open();
+    expect(document.querySelector('.offline-banner')?.hasAttribute('hidden')).toBe(true);
+    ui.disconnect();
+    await waitFor(() => document.querySelector('.offline-banner')?.hasAttribute('hidden') === false);
+    expect(document.querySelector('.offline-banner')?.textContent).toContain('caiu');
+  });
+});

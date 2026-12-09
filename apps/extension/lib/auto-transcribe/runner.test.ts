@@ -700,6 +700,26 @@ describe('queue runner', () => {
       harness.runner.dispose();
     });
 
+    it('retries every failed note right away when the user presses "Tentar de novo"', async () => {
+      const harness = setup({ messages: [ref('a', NOW - HOUR)], readError: { a: gone() } });
+      await harness.runner.start();
+      await harness.runner.queueChat('chat-1');
+      await flush();
+      expect(harness.runner.snapshot().failed).toHaveLength(1);
+      expect(harness.jobs).toEqual([]);
+
+      // Still inside the wait, but the user does not want to wait.
+      harness.adapter.audioError.clear();
+      await harness.channel.retryFailed();
+      await flush();
+      expect(harness.jobs.map((job) => job.message.messageId)).toEqual(['a']);
+      harness.jobs[0]?.resolve();
+      await flush();
+      expect(harness.done).toEqual(['a']);
+      expect(harness.runner.snapshot().failed).toEqual([]);
+      harness.runner.dispose();
+    });
+
     it('clears the failure when the user asks for the note again', async () => {
       const harness = setup({ messages: [ref('a', NOW - HOUR)], readError: { a: gone() } });
       await harness.runner.start();

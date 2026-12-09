@@ -14,6 +14,7 @@ import {
   parseControl,
   parseSnapshot,
   requestClear,
+  requestRetry,
   setPaused,
   type QueueControl,
   type QueueSnapshot,
@@ -44,6 +45,8 @@ export interface QueueChannel {
   setPaused(paused: boolean): Promise<QueueControl>;
   /** Asks the content script to drop the pending entries. */
   clear(): Promise<QueueControl>;
+  /** Asks the content script to retry the notes that failed. */
+  retryFailed(): Promise<QueueControl>;
   subscribe(listener: (change: QueueChange) => void): () => void;
 }
 
@@ -84,6 +87,11 @@ export function createQueueChannel(options: QueueChannelOptions): QueueChannel {
     },
     async clear(): Promise<QueueControl> {
       const next = requestClear(await readControl(), now());
+      await writeControl(next);
+      return next;
+    },
+    async retryFailed(): Promise<QueueControl> {
+      const next = requestRetry(await readControl(), now());
       await writeControl(next);
       return next;
     },

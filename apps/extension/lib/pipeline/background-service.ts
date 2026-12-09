@@ -651,6 +651,11 @@ export class PipelineService {
       this.broadcastUi('dump.cancelled', { status: entry.status });
       return;
     }
+    // The popup is usually closed by now (it closes on any click elsewhere), so
+    // the tab that ran the dump saves the file itself.
+    if (file !== null && entry.sessionId !== null) {
+      this.pages.get(entry.sessionId)?.emit('dump.file', { dumpId: entry.request.dumpId, file });
+    }
     this.broadcastUi('dump.completed', { status: entry.status, file });
   }
 

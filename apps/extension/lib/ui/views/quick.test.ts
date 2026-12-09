@@ -184,6 +184,7 @@ describe('quick view', () => {
       },
       items: [],
       blocked: null,
+      scan: null,
       failed: [],
       updatedAt: '2026-12-08T17:59:00.000Z',
     });
@@ -205,6 +206,7 @@ describe('quick view', () => {
       running: null,
       items: [],
       blocked: null,
+      scan: null,
       failed: [
         {
           key: 'chat-1:msg-3',
@@ -233,6 +235,41 @@ describe('quick view', () => {
     expect(view.el.textContent).toContain('1 mensagem falhou');
     expect(view.el.textContent).toContain('Não foi possível ler o áudio');
     expect(view.el.textContent).toContain('tenta de novo mais tarde');
+
+    buttonByText(view.el, 'Tentar de novo').click();
+    await flush();
+    expect((await channel.readControl()).retryRequestedAt).not.toBeNull();
+    view.dispose();
+  });
+
+  it('says how many chats are being scanned and how many notes are queued', async () => {
+    const entry = (id: string) => ({
+      key: `chat-1:${id}`,
+      chatId: 'chat-1',
+      messageId: id,
+      chatTitle: null,
+      senderName: null,
+      sentAt: '2026-12-08T17:52:00.000Z',
+      durationMs: 1_000,
+      outgoing: false,
+      reason: 'backlog' as const,
+      queuedAt: '2026-12-08T17:59:00.000Z',
+    });
+    const channel = memoryChannel({
+      version: 1,
+      running: null,
+      items: [entry('a'), entry('b'), entry('c')],
+      blocked: null,
+      scan: { total: 40, done: 12 },
+      failed: [],
+      updatedAt: '2026-12-08T18:00:00.000Z',
+    });
+    const view = createQuickView(context(), channel);
+    view.update(state({ autoTranscribe: 'auto', autoTranscribeAllChats: true }));
+    await flush();
+    expect(view.el.querySelector('.quick__scan')?.textContent).toBe(
+      'Varrendo 40 conversas (12 lidas) / 3 áudios na fila',
+    );
     view.dispose();
   });
 });

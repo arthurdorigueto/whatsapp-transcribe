@@ -103,6 +103,11 @@ export function createFakeWhatsAppAdapter(
         reachedStart: true,
       };
     },
+    listChats: async () => [
+      { chatId: CHAT.chatId, title: CHAT.title, isGroup: false, lastActivityMs: Date.parse('2026-01-01T10:01:00.000Z') },
+    ],
+    scanChat: async (chat, scan) =>
+      MESSAGES.filter((m) => m.chatId === chat.chatId && Date.parse(m.sentAt ?? '') >= scan.sinceMs),
     readAudio: async (message) => {
       const bytes = sineWaveWav(message.durationMs ?? 1_000, 440);
       return new Blob([bytes.buffer as ArrayBuffer], { type: 'audio/ogg' });

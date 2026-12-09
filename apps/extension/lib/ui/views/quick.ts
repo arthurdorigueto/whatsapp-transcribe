@@ -90,6 +90,16 @@ export function createQuickView(ctx: ViewContext, channel: QueueChannel | null):
     }
   }
 
+  async function retryFailed(): Promise<void> {
+    if (channel === null) return;
+    try {
+      control = await channel.retryFailed();
+      render();
+    } catch {
+      ctx.actions.reportError('queue', 'Não foi possível tentar de novo.', () => void retryFailed());
+    }
+  }
+
   async function clearQueue(): Promise<void> {
     if (channel === null) return;
     try {
@@ -191,6 +201,12 @@ export function createQuickView(ctx: ViewContext, channel: QueueChannel | null):
     const paused = control.paused;
     const blocked = snapshot.blocked === 'model';
 
+    const scan = snapshot.scan;
+    const scanLine =
+      scan === null
+        ? null
+        : `Varrendo ${scan.total} ${scan.total === 1 ? 'conversa' : 'conversas'} (${scan.done} lidas) / ${pending} ${pending === 1 ? 'áudio' : 'áudios'} na fila`;
+
     const status = blocked
       ? 'Parada: instale um modelo para continuar.'
       : paused
@@ -230,11 +246,21 @@ export function createQuickView(ctx: ViewContext, channel: QueueChannel | null):
               text: paused ? 'Retomar' : 'Pausar',
               on: { click: () => void setPaused(!paused) },
             }),
+            failures.length === 0
+              ? null
+              : h('button', {
+                  class: 'button button--secondary button--small',
+                  type: 'button',
+                  text: 'Tentar de novo',
+                  title: 'Põe as mensagens que falharam de volta na fila agora.',
+                  on: { click: () => void retryFailed() },
+                }),
             h('button', {
               class: 'button button--quiet button--small',
               type: 'button',
               text: 'Limpar fila',
-              disabled: pending === 0,
+              title: 'Esvazia a fila e a lista de falhas. O que já foi transcrito fica.',
+              disabled: pending === 0 && failures.length === 0,
               on: { click: () => void clearQueue() },
             }),
           );
@@ -265,6 +291,7 @@ export function createQuickView(ctx: ViewContext, channel: QueueChannel | null):
             title: 'Passa a transcrever as mensagens de voz da conversa aberta, uma de cada vez.',
             on: { click: () => ctx.actions.updateSettings({ autoTranscribe: 'auto' }) },
           }),
+      scanLine === null ? null : h('span', { class: 'quick__hint quick__scan', text: scanLine }),
       failureBlock,
       actions,
       queueError === undefined ? null : inlineError(queueError, () => ctx.actions.clearError('queue')),
@@ -273,6 +300,7 @@ export function createQuickView(ctx: ViewContext, channel: QueueChannel | null):
       queueError?.text ?? '',
       mode,
       status,
+      scanLine ?? '',
       paused,
       pending,
       channel === null,

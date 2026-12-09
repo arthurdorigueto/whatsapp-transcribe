@@ -11,6 +11,9 @@
 import {
   isAutoTranscribe,
   type ChatEnumerationOptions,
+  type ChatListEntry,
+  type ListChatsOptions,
+  type ScanChatOptions,
   type ChatEnumerationResult,
   type Settings,
   type TranscriptRecord,
@@ -21,7 +24,11 @@ import {
   AUTO_BACKLOG_LIMIT,
   AUTO_ENUMERATION_LIMIT,
   AUTO_QUEUE_GAP_MS,
+  AUTO_QUEUE_MAX,
   DEFAULT_CONTROL,
+  SCAN_CHAT_GAP_MS,
+  SCAN_FULL_RESCAN_MS,
+  SCAN_POLL_MS,
   EMPTY_SNAPSHOT,
   beginNext,
   clampWindowHours,
@@ -38,8 +45,10 @@ import {
   removePending,
   requeueEntry,
   resumeInterrupted,
+  retryFailuresNow,
   selectBacklog,
   setBlocked,
+  setScan,
   toEntry,
   type QueueControl,
   type QueueEntry,
@@ -51,6 +60,12 @@ import {
 export interface QueueRunnerAdapter {
   enumerateVoiceMessages(options?: ChatEnumerationOptions): Promise<ChatEnumerationResult>;
   readAudio(message: VoiceMessageRef): Promise<Blob>;
+  /**
+   * Chat list and per-chat reads from the local data layer. Optional so a
+   * context that cannot list chats (DOM fallback) simply never scans.
+   */
+  listChats?(options?: ListChatsOptions): Promise<readonly ChatListEntry[]>;
+  scanChat?(chat: ChatListEntry, options: ScanChatOptions): Promise<readonly VoiceMessageRef[]>;
 }
 
 /**
@@ -93,6 +108,8 @@ export interface QueueRunnerOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   /** How long to wait before trying again after a missing model or a lost connection. */
   readonly retryMs?: number;
+  /** How often to look for chats with new activity; `0` disables the timer (tests). */
+  readonly pollMs?: number;
 }
 
 export interface QueueRunner {
@@ -103,6 +120,13 @@ export interface QueueRunner {
   chatChanged(chatId: string | null): Promise<void>;
   /** Walks the open chat and queues its voice notes inside the window. */
   queueChat(chatId: string): Promise<void>;
+  /**
+   * "All conversations": reads every chat active inside the window from the
+   * local data, newest first, and queues its voice notes. No chat is opened.
+   */
+  scanChats(): Promise<void>;
+  /** Looks for chats with new activity (and slides the window); cheap, runs on a timer. */
+  pollChats(): Promise<void>;
   /** An explicit request from the inline button: jumps to the front. */
   requestManual(message: VoiceMessageRef): Promise<void>;
   /** Notes currently visible in the open chat; only new ones are queued. */
@@ -155,6 +179,7 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     options.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const retryMs = options.retryMs ?? DEFAULT_RETRY_MS;
+  const pollMs = options.pollMs ?? SCAN_POLL_MS;
 
   /** Notes the user cleared from the queue; scans do not bring them back. */
   const dismissed = new Set<string>();
@@ -172,6 +197,16 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
   let disposed = false;
   let pumping = false;
   let enumeration: AbortController | null = null;
+  /** The running all-conversations scan, if any. */
+  let scanning: AbortController | null = null;
+  /** Another scan is wanted as soon as this one ends (settings changed mid-scan). */
+  let scanAgain = false;
+  /** A scan stopped short (queue full, chat burst cap): finish it once the queue drains. */
+  let scanLeftover = false;
+  let lastFullScan = 0;
+  /** Last activity seen per chat, to spot chats that got something new. */
+  const knownActivity = new Map<string, number>();
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Wakes the queue when a failed note is due for another attempt. */
   let failureTimer: ReturnType<typeof setTimeout> | null = null;
@@ -190,6 +225,13 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     options.isTranscribed(key) ||
     snapshotState.failed.some((entry) => entry.key === key) ||
     dismissed.has(key);
+
+  /** The scan needs the chat list, which only the page modules provide. */
+  const scanEnabled = (): boolean =>
+    isAuto() &&
+    settings().autoTranscribeAllChats &&
+    options.adapter.listChats !== undefined &&
+    options.adapter.scanChat !== undefined;
 
   const isQueued = (key: string): boolean =>
     snapshotState.running?.key === key || snapshotState.items.some((entry) => entry.key === key);
@@ -334,6 +376,10 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
           await queueChat(chat);
           if (snapshotState.items.length > 0) continue;
         }
+        if (scanLeftover && scanning === null && scanEnabled()) {
+          scanLeftover = false;
+          void scanChats();
+        }
         return;
       }
 
@@ -416,10 +462,20 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     if (disposed) return;
     const cleared = control.clearedAt !== null && control.clearedAt !== controlState.clearedAt;
     const resumed = !control.paused && controlState.paused;
+    const retried =
+      control.retryRequestedAt !== null && control.retryRequestedAt !== controlState.retryRequestedAt;
     controlState = control;
+    if (retried) {
+      for (const entry of snapshotState.failed) attempts.delete(entry.key);
+      await publish(retryFailuresNow(snapshotState, now()));
+      void pump();
+    }
     if (cleared) {
       for (const entry of snapshotState.items) dismissed.add(entry.key);
       rescan = null;
+      scanAgain = false;
+      scanLeftover = false;
+      scanning?.abort();
       await publish(clearPending(snapshotState, now()));
     }
     if (resumed) void pump();
@@ -429,7 +485,8 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     if (started || disposed) return;
     started = true;
     startedAt = now();
-    snapshotState = await options.channel.readSnapshot();
+    // A scan progress left by a page that went away is stale.
+    snapshotState = setScan(await options.channel.readSnapshot(), null, now());
     controlState = await options.channel.readControl();
     if (disposed) return;
     if (snapshotState.running !== null) {
@@ -443,7 +500,117 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
       }),
     );
     void pump();
+    void scanChats();
+    if (pollMs > 0) {
+      pollTimer = setInterval(() => void pollChats(), pollMs);
+    }
   };
+
+  const HOUR_MS = 3_600_000;
+
+  /** Reads the given chats (newest first) and queues their voice notes in the window. */
+  async function scanList(chats: readonly ChatListEntry[], controller: AbortController): Promise<void> {
+    const scanChat = options.adapter.scanChat?.bind(options.adapter);
+    if (scanChat === undefined) return;
+    const sinceMs = now() - windowHours() * HOUR_MS;
+    let done = 0;
+    await publish(setScan(snapshotState, { total: chats.length, done }, now()));
+    for (const chat of chats) {
+      if (disposed || controller.signal.aborted || !scanEnabled()) break;
+      if (snapshotState.items.length >= AUTO_QUEUE_MAX) {
+        // Enough work for now; the rest is read once the queue drains.
+        scanLeftover = true;
+        break;
+      }
+      let found: readonly VoiceMessageRef[] = [];
+      try {
+        found = await scanChat(chat, {
+          sinceMs,
+          maxVoiceMessages: AUTO_ENUMERATION_LIMIT,
+          signal: controller.signal,
+        });
+      } catch {
+        // One chat that cannot be read must not stop the others.
+      }
+      if (disposed || controller.signal.aborted) break;
+      const fresh = collect(found.map((ref) => (ref.chatTitle === null && chat.title !== null ? { ...ref, chatTitle: chat.title } : ref)));
+      fresh.sort((a, b) => (timeOf(b.sentAt) ?? 0) - (timeOf(a.sentAt) ?? 0));
+      if (fresh.length > AUTO_BACKLOG_LIMIT) scanLeftover = true;
+      await push(fresh.slice(0, AUTO_BACKLOG_LIMIT));
+      done += 1;
+      // Progress is written every few chats: the queue itself is persisted on push.
+      if (done === chats.length || done % 5 === 0) {
+        await publish(setScan(snapshotState, { total: chats.length, done }, now()));
+      }
+      void pump();
+      await sleep(SCAN_CHAT_GAP_MS);
+    }
+  }
+
+  async function scanChats(): Promise<void> {
+    if (disposed || !scanEnabled()) return;
+    if (scanning !== null) {
+      // Settings or the window changed under a running scan: start over.
+      scanAgain = true;
+      scanning.abort();
+      return;
+    }
+    await options.ready?.();
+    if (disposed || !scanEnabled() || scanning !== null) return;
+    const controller = new AbortController();
+    scanning = controller;
+    try {
+      const chats = await options.adapter.listChats?.({ sinceMs: now() - windowHours() * HOUR_MS });
+      if (chats === undefined || controller.signal.aborted) return;
+      lastFullScan = now();
+      for (const chat of chats) knownActivity.set(chat.chatId, chat.lastActivityMs);
+      await scanList(chats, controller);
+    } catch {
+      // Chat list unavailable (page still loading): the next poll tries again.
+    } finally {
+      if (scanning === controller) scanning = null;
+      if (!disposed) await publish(setScan(snapshotState, null, now()));
+      if (scanAgain && !disposed) {
+        scanAgain = false;
+        void scanChats();
+      }
+    }
+  }
+
+  async function pollChats(): Promise<void> {
+    if (disposed || !scanEnabled() || scanning !== null) return;
+    // Notes that slid out of the window are not worth downloading any more.
+    await publish(
+      removePending(
+        snapshotState,
+        (entry) => entry.reason !== 'manual' && !isWithinWindow(entry.sentAt, now(), windowHours()),
+        now(),
+      ),
+    );
+    if (now() - lastFullScan >= SCAN_FULL_RESCAN_MS) {
+      await scanChats();
+      return;
+    }
+    const controller = new AbortController();
+    scanning = controller;
+    try {
+      const chats = await options.adapter.listChats?.({ sinceMs: now() - windowHours() * HOUR_MS });
+      if (chats === undefined || controller.signal.aborted) return;
+      const changed = chats.filter((chat) => (knownActivity.get(chat.chatId) ?? -1) < chat.lastActivityMs);
+      for (const chat of chats) knownActivity.set(chat.chatId, chat.lastActivityMs);
+      if (changed.length === 0) return;
+      await scanList(changed, controller);
+    } catch {
+      // Try again on the next tick.
+    } finally {
+      if (scanning === controller) scanning = null;
+      if (!disposed) await publish(setScan(snapshotState, null, now()));
+      if (scanAgain && !disposed) {
+        scanAgain = false;
+        void scanChats();
+      }
+    }
+  }
 
   async function queueChat(chatId: string): Promise<void> {
     if (disposed || !isAuto()) return;
@@ -523,7 +690,13 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
   const settingsChanged = async (): Promise<void> => {
     if (disposed) return;
     await prune();
-    if (!isAuto()) return;
+    if (!isAuto()) {
+      scanAgain = false;
+      scanning?.abort();
+      return;
+    }
+    if (scanEnabled()) void scanChats();
+    else scanning?.abort();
     const chat = options.currentChat?.() ?? null;
     if (chat !== null) await queueChat(chat);
     else void pump();
@@ -533,6 +706,9 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     if (disposed) return;
     disposed = true;
     enumeration?.abort();
+    scanning?.abort();
+    if (pollTimer !== null) clearInterval(pollTimer);
+    pollTimer = null;
     if (retryTimer !== null) clearTimeout(retryTimer);
     retryTimer = null;
     if (failureTimer !== null) clearTimeout(failureTimer);
@@ -546,6 +722,8 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     dispose,
     chatChanged,
     queueChat,
+    scanChats,
+    pollChats,
     requestManual,
     offerVisible,
     settingsChanged,

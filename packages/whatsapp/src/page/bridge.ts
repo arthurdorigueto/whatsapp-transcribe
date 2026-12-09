@@ -17,6 +17,7 @@ import {
   findMessage as findModelMessage,
   isAudioMessage,
   listChatMessages,
+  listChats,
   messageIds,
   readMessageAudio,
   toModelMessageRef,
@@ -31,6 +32,7 @@ import {
   parseBlobCaptureParams,
   parseBlobGetParams,
   parseChatQuery,
+  parseChatsListParams,
   parseMessagesListParams,
   BRIDGE_METHODS,
   type BridgeMethod,
@@ -342,6 +344,8 @@ function handlersFor(state: PageBridgeState): Record<BridgeMethod, (params: unkn
             chatId: chat.chatId,
             maxMessages: listParams.maxMessages ?? 10_000,
             loadOlder: listParams.loadOlder === true,
+            ...(listParams.sinceMs !== undefined ? { sinceMs: listParams.sinceMs } : {}),
+            ...(listParams.localOnly === true ? { localOnly: true } : {}),
           },
         );
         messages = result.messages;
@@ -364,6 +368,12 @@ function handlersFor(state: PageBridgeState): Record<BridgeMethod, (params: unkn
         scanned,
         truncated,
       };
+    },
+    'chats.list': (params) => {
+      const query = parseChatsListParams(params);
+      const collections = state.resolver.collections();
+      if (collections === null) throw new BridgeError('not_ready', 'chat collection is unavailable');
+      return { chats: listChats(collections, query) };
     },
     'audio.read': async (params) => handleAudioRead(state, parseAudioReadParams(params)),
     'blob.get': async (params) => handleBlobGet(state, parseBlobGetParams(params)),

@@ -167,9 +167,9 @@ Rows are `#main [role="row"]` carrying `[data-id]`; audio bubbles expose a `[rol
 documents this and falls back to "the first button in the smallest block that holds the seek bar".
 Useful for: which bubbles exist, direction (`.message-out`), duration, and mounting our UI.
 
-Measured on a real account (2026-12-09): 60 rows, 60 `data-id`, **all of them bare hashes**, 2 audio
-bubbles (seek bar + play button found in both), 20 `data-pre-plain-text`, **zero `<audio>` elements**
-in the DOM.
+Measured on a real account (2026-12-09): 60 rows, 60 `data-id`, **all of them bare hashes**, audio
+bubbles with a seek bar and a play button, `data-pre-plain-text` on the text bubbles, **zero `<audio>`
+elements** in the DOM.
 
 * **Strengths**: cheapest, most stable, survives everything.
 * **Weaknesses**: no bytes at all, and only the visible window exists — WhatsApp Web virtualises the
@@ -188,7 +188,7 @@ audios" list, including messages never rendered. It is *not* a source of audio b
 changes (as with everything else) are unannounced. Same-origin storage is shared with the page, so a
 content script can read it; the probe checks that rather than assuming it.
 
-Measured 2026-12-09: `model-storage` had **122 object stores**, `message` held **34 708 records**, and
+Measured 2026-12-09: `model-storage` had **122 object stores**, `message` held a large number of records, and
 the first record had **71 fields** including `id`, `type` and `t` and **no `mediaData`** — i.e. the
 store was, for that record, metadata-only, which matches §2.3. Read it as "metadata and enumeration
 only"; never as the audio path.
@@ -532,13 +532,13 @@ Measured export counts: `WAWebCollections` 1, `WAWebDownloadManager` 4,
 `WAWebMediaInMemoryBlobCache` 2, `WAWebDBMessageFindLocal` 16, `WAWebChatLoadMessages` 3.
 
 **DOM of an open chat** — 60 `[role="row"]`, all 60 with `data-id`, and **every `data-id` was the bare
-message hash** (`3EB0…`): no `true_/false_` prefix, no jid. 2 audio bubbles; both had a seek bar and a
+message hash** (`3EB0…`): no `true_/false_` prefix, no jid. The audio bubbles all had a seek bar and a
 play button identifiable by the localized `aria-label`. **Zero `<audio>` elements** — there is no
 `src`/`blob:` to read from the DOM, which is the empirical death of the "scrape `<audio>` src"
-idea (§3.2 only works because the hook runs *before* playback). 20 elements carried
+idea (§3.2 only works because the hook runs *before* playback). The text bubbles carried
 `data-pre-plain-text`. No view-once icons in that chat.
 
-**IndexedDB** — `model-storage` had 122 object stores; `message` existed with **34 708 records**; the
+**IndexedDB** — `model-storage` had 122 object stores; `message` existed and was **large**; the
 first record had **71 fields**, including `id`, `type` and `t`, and **no `mediaData`**. Enumeration
 and metadata: yes. Audio bytes: no — exactly as §3.4 predicted.
 
@@ -552,8 +552,8 @@ and metadata: yes. Audio bytes: no — exactly as §3.4 predicted.
    render), and the extension must key its own storage on the assembled serialized id.
 3. §3.2 (blob hook) is confirmed as a *hook or nothing*: with zero `<audio>` elements there is no
    passive DOM byte source at all.
-4. §3.3 alone cannot do "all audios": the visible window is 60 rows while the store held 34 708
-   records for that account.
+4. §3.3 alone cannot do "all audios": the visible window is 60 rows while the store held far more
+   records than that.
 
 ### Still unmeasured (probe v2 targets)
 

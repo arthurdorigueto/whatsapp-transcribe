@@ -516,6 +516,14 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
     };
   }
 
+  /** The module bridge, or a clear failure: the DOM cannot list chats it does not show. */
+  function moduleBridge(): PageBridgeClient {
+    if (fallback || bridgeFailed || bridge === null) {
+      throw unsupportedAudio('A lista de conversas precisa da ponte com a página.');
+    }
+    return bridge;
+  }
+
   const adapter: WhatsAppAdapter = {
     start() {
       if (started) return;
@@ -605,6 +613,38 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
         truncated: result.truncated,
         reachedStart: result.reachedStart,
       };
+    },
+
+    async listChats(listOptions = {}) {
+      const active = moduleBridge();
+      return active.listChats({
+        ...(listOptions.sinceMs !== undefined ? { sinceMs: listOptions.sinceMs } : {}),
+        ...(listOptions.limit !== undefined ? { limit: listOptions.limit } : {}),
+      });
+    },
+
+    async scanChat(target, scanOptions) {
+      const active = moduleBridge();
+      if (aborted(scanOptions.signal)) return [];
+      const result = await active.listMessages({
+        chatId: target.chatId,
+        // Local database only: opening, loading earlier history or scrolling a
+        // chat the user is not looking at would be visible and unusual.
+        loadOlder: true,
+        localOnly: true,
+        sinceMs: scanOptions.sinceMs,
+        maxMessages: 2_000,
+      });
+      const withTitle = result.messages.map((ref) =>
+        ref.chatTitle === null && target.title !== null ? { ...ref, chatTitle: target.title } : ref,
+      );
+      const all = newestFirst(withTitle).filter((ref) => {
+        const sent = ref.sentAt === null ? null : Date.parse(ref.sentAt);
+        return sent !== null && Number.isFinite(sent) && sent >= scanOptions.sinceMs;
+      });
+      return scanOptions.maxVoiceMessages === undefined
+        ? all
+        : all.slice(0, Math.max(0, scanOptions.maxVoiceMessages));
     },
 
     async readAudio(ref) {

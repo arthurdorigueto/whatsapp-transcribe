@@ -30,6 +30,12 @@ export const AUTO_QUEUE_VERSION = 1;
 export const AUTO_BACKLOG_LIMIT = 25;
 /** How many voice notes the adapter may walk when scanning a conversation. */
 export const AUTO_ENUMERATION_LIMIT = 40;
+/** Pause between two chats of a scan, so the page keeps breathing. */
+export const SCAN_CHAT_GAP_MS = 40;
+/** How often the scan looks for chats with new activity. */
+export const SCAN_POLL_MS = 30_000;
+/** A full re-scan (the window slid, notes may have expired or appeared) at most this often. */
+export const SCAN_FULL_RESCAN_MS = 10 * 60_000;
 /** Hard ceiling so a pathological history cannot grow the queue forever. */
 export const AUTO_QUEUE_MAX = 200;
 /** Breath between two transcriptions, so the download burst stays gentle. */
@@ -76,7 +82,17 @@ export interface QueueControl {
   readonly paused: boolean;
   /** Marks the last "Limpar fila" request; the content script clears on change. */
   readonly clearedAt: string | null;
+  /** Marks the last "Tentar de novo" request; the content script retries failed notes on change. */
+  readonly retryRequestedAt: string | null;
   readonly updatedAt: string;
+}
+
+/** Progress of the "all conversations" scan, shown in the queue card. */
+export interface ScanProgress {
+  /** Chats inside the window that are being read. */
+  readonly total: number;
+  /** Chats already read. */
+  readonly done: number;
 }
 
 export interface QueueSnapshot {
@@ -89,6 +105,8 @@ export interface QueueSnapshot {
   readonly blocked: 'model' | null;
   /** Notes that failed and are waiting for a retry (or gave up). Never "done". */
   readonly failed: readonly FailedEntry[];
+  /** Set while the all-conversations scan is reading chats; `null` otherwise. */
+  readonly scan: ScanProgress | null;
   readonly updatedAt: string;
 }
 
@@ -98,12 +116,14 @@ export const EMPTY_SNAPSHOT: QueueSnapshot = {
   items: [],
   blocked: null,
   failed: [],
+  scan: null,
   updatedAt: new Date(0).toISOString(),
 };
 
 export const DEFAULT_CONTROL: QueueControl = {
   paused: false,
   clearedAt: null,
+  retryRequestedAt: null,
   updatedAt: new Date(0).toISOString(),
 };
 
@@ -354,6 +374,19 @@ export function setBlocked(
   return { ...snapshot, blocked, updatedAt: new Date(now).toISOString() };
 }
 
+export function setScan(
+  snapshot: QueueSnapshot,
+  scan: ScanProgress | null,
+  now: number,
+): QueueSnapshot {
+  const current = snapshot.scan;
+  if (current === scan) return snapshot;
+  if (current !== null && scan !== null && current.total === scan.total && current.done === scan.done) {
+    return snapshot;
+  }
+  return { ...snapshot, scan, updatedAt: new Date(now).toISOString() };
+}
+
 export function setPaused(control: QueueControl, paused: boolean, now: number): QueueControl {
   if (control.paused === paused) return control;
   return { ...control, paused, updatedAt: new Date(now).toISOString() };
@@ -362,6 +395,21 @@ export function setPaused(control: QueueControl, paused: boolean, now: number): 
 /** Asks the content script to empty the pending queue. */
 export function requestClear(control: QueueControl, now: number): QueueControl {
   return { ...control, clearedAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() };
+}
+
+/** Asks the content script to retry the failed notes now. */
+export function requestRetry(control: QueueControl, now: number): QueueControl {
+  return { ...control, retryRequestedAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString() };
+}
+
+/** Failed notes become due right away and get their attempt counter back. */
+export function retryFailuresNow(snapshot: QueueSnapshot, now: number): QueueSnapshot {
+  if (snapshot.failed.length === 0) return snapshot;
+  return {
+    ...snapshot,
+    failed: snapshot.failed.map((item) => ({ ...item, failures: 1, retryAt: new Date(now).toISOString() })),
+    updatedAt: new Date(now).toISOString(),
+  };
 }
 
 export function clearPending(snapshot: QueueSnapshot, now: number): QueueSnapshot {
@@ -521,12 +569,24 @@ export function parseSnapshot(raw: unknown): QueueSnapshot {
     }
   }
 
+  const rawScan = raw.scan;
+  const scan: ScanProgress | null =
+    isObject(rawScan) &&
+    typeof rawScan.total === 'number' &&
+    typeof rawScan.done === 'number' &&
+    Number.isFinite(rawScan.total) &&
+    Number.isFinite(rawScan.done) &&
+    rawScan.total > 0
+      ? { total: Math.floor(rawScan.total), done: Math.max(0, Math.min(Math.floor(rawScan.done), Math.floor(rawScan.total))) }
+      : null;
+
   return {
     version: AUTO_QUEUE_VERSION,
     running,
     items: pending.slice(0, AUTO_QUEUE_MAX),
     blocked: raw.blocked === 'model' ? 'model' : null,
     failed: failed.slice(0, AUTO_FAILED_MAX),
+    scan,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : EMPTY_SNAPSHOT.updatedAt,
   };
 }
@@ -550,6 +610,7 @@ export function parseControl(raw: unknown): QueueControl {
   return {
     paused: raw.paused === true,
     clearedAt: typeof raw.clearedAt === 'string' ? raw.clearedAt : null,
+    retryRequestedAt: typeof raw.retryRequestedAt === 'string' ? raw.retryRequestedAt : null,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : DEFAULT_CONTROL.updatedAt,
   };
 }

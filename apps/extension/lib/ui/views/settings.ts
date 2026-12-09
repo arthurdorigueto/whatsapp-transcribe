@@ -106,8 +106,8 @@ export function createSettingsView(ctx: ViewContext): View {
         'No modo automático, entram só as mensagens de voz enviadas nas últimas horas indicadas. Uma mensagem nova entra na frente da fila.',
       ),
       toggleRow(
-        'Todas as conversas',
-        'Desligado (padrão): só a conversa aberta entra na fila. Ligado: toda conversa que você abrir continua na fila em segundo plano. Atenção: isso baixa muitos áudios pelo WhatsApp Web.',
+        'Todas as conversas (em segundo plano)',
+        'Desligado (padrão): só a conversa aberta entra na fila. Ligado: a extensão lê a lista de conversas do WhatsApp Web (sem abrir nenhuma) e baixa, em segundo plano, as mensagens de voz de todas as conversas dentro da janela de tempo, uma a uma e com pausas. Atenção: isso baixa muitos áudios pelo WhatsApp Web e pode parecer incomum para o WhatsApp.',
         allChatsToggle,
       ),
     ),
@@ -115,7 +115,7 @@ export function createSettingsView(ctx: ViewContext): View {
       'Histórico',
       toggleRow(
         'Guardar transcrições neste computador',
-        'As transcrições ficam no armazenamento local da extensão para você copiar e baixar depois. Desligado, o texto some quando a conversa é fechada.',
+        'As transcrições ficam no armazenamento local da extensão para você copiar e baixar depois. Desligado, nada fica salvo: o texto só aparece na página enquanto ela estiver aberta, a lista de Transcrições não recebe as novas e, no modo automático, as mensagens da janela são transcritas de novo quando o WhatsApp Web é recarregado.',
         historyToggle,
       ),
     ),

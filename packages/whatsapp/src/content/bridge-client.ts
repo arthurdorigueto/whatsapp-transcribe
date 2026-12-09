@@ -7,7 +7,7 @@
  * malformed envelopes.
  */
 
-import type { ChatSummary, VoiceMessageRef } from '@whatsapp-transcribe/core';
+import type { ChatListEntry, ChatSummary, VoiceMessageRef } from '@whatsapp-transcribe/core';
 import { AppError, base64ToBytes, isSupportedAudioMimeType } from '@whatsapp-transcribe/core';
 import {
   BridgeError,
@@ -35,6 +35,8 @@ export interface PageBridgeClient {
     visibleIds?: readonly string[];
     maxMessages?: number;
     loadOlder?: boolean;
+    sinceMs?: number;
+    localOnly?: boolean;
   }): Promise<{
     chatId: string;
     chatTitle: string | null;
@@ -42,6 +44,7 @@ export interface PageBridgeClient {
     scanned: number;
     truncated: boolean;
   }>;
+  listChats(params?: { sinceMs?: number; limit?: number }): Promise<ChatListEntry[]>;
   readAudio(params: {
     messageId: string;
     chatId?: string;
@@ -188,6 +191,27 @@ export function createPageBridgeClient(win: Window, timeoutMs = 20_000): PageBri
             : messages.length,
         truncated: result['truncated'] === true,
       };
+    },
+
+    async listChats(params = {}) {
+      const result = await request('chats.list', params);
+      if (!isRecord(result)) throw new AppError('internal', 'Invalid chat list response');
+      const raw = Array.isArray(result['chats']) ? result['chats'] : [];
+      const chats: ChatListEntry[] = [];
+      for (const item of raw.slice(0, 2_000)) {
+        if (!isRecord(item)) continue;
+        const chatId = asStringOrNull(item['chatId'], 200);
+        if (chatId === null) continue;
+        const last = item['lastActivityMs'];
+        chats.push({
+          chatId,
+          title: item['title'] === null ? null : asStringOrNull(item['title'], 300),
+          isGroup: item['isGroup'] === true,
+          lastActivityMs: isFiniteNumber(last) && last >= 0 ? last : 0,
+        });
+      }
+      chats.sort((left, right) => right.lastActivityMs - left.lastActivityMs);
+      return chats;
     },
 
     async readAudio(params) {

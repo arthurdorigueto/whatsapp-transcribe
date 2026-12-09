@@ -22,6 +22,7 @@ export const BRIDGE_METHODS = [
   'ping',
   'chat.current',
   'messages.list',
+  'chats.list',
   'audio.read',
   'blob.get',
   'blob.capture',
@@ -256,6 +257,10 @@ export interface MessagesListParams extends ChatQueryParams {
   readonly maxMessages?: number;
   /** Ask the page to trigger one `loadEarlierMsgs` pass before listing. */
   readonly loadOlder?: boolean;
+  /** Only messages at or after this epoch (ms); paging stops there. */
+  readonly sinceMs?: number;
+  /** Read the local database only; never ask the chat to load earlier messages. */
+  readonly localOnly?: boolean;
 }
 
 export function parseMessagesListParams(params: unknown): MessagesListParams {
@@ -269,10 +274,48 @@ export function parseMessagesListParams(params: unknown): MessagesListParams {
     }
     (result as { maxMessages?: number }).maxMessages = Math.min(Math.floor(maxMessages), 10_000);
   }
+  const sinceMs = params['sinceMs'];
+  if (sinceMs !== undefined) {
+    if (typeof sinceMs !== 'number' || !Number.isFinite(sinceMs) || sinceMs < 0) {
+      throw new BridgeError('invalid_request', 'sinceMs is invalid');
+    }
+    (result as { sinceMs?: number }).sinceMs = Math.floor(sinceMs);
+  }
+  const localOnly = params['localOnly'];
+  if (localOnly !== undefined) {
+    if (typeof localOnly !== 'boolean') throw new BridgeError('invalid_request', 'localOnly is invalid');
+    (result as { localOnly?: boolean }).localOnly = localOnly;
+  }
   const loadOlder = params['loadOlder'];
   if (loadOlder !== undefined) {
     if (typeof loadOlder !== 'boolean') throw new BridgeError('invalid_request', 'loadOlder is invalid');
     (result as { loadOlder?: boolean }).loadOlder = loadOlder;
+  }
+  return result;
+}
+
+export interface ChatsListParams {
+  readonly sinceMs?: number;
+  readonly limit?: number;
+}
+
+export function parseChatsListParams(params: unknown): ChatsListParams {
+  if (params === undefined || params === null) return {};
+  if (!isRecord(params)) throw new BridgeError('invalid_request', 'params must be an object');
+  const result: { sinceMs?: number; limit?: number } = {};
+  const sinceMs = params['sinceMs'];
+  if (sinceMs !== undefined) {
+    if (typeof sinceMs !== 'number' || !Number.isFinite(sinceMs) || sinceMs < 0) {
+      throw new BridgeError('invalid_request', 'sinceMs is invalid');
+    }
+    result.sinceMs = Math.floor(sinceMs);
+  }
+  const limit = params['limit'];
+  if (limit !== undefined) {
+    if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 1) {
+      throw new BridgeError('invalid_request', 'limit is invalid');
+    }
+    result.limit = Math.min(Math.floor(limit), 2_000);
   }
   return result;
 }

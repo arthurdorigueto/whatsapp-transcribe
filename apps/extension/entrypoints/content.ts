@@ -25,6 +25,7 @@ import {
 import { DumpRunner } from '../lib/pipeline/dump-runner';
 import { createFakeWhatsAppAdapter } from '../lib/pipeline/fake-adapter';
 import { PageClient } from '../lib/pipeline/page-client';
+import { saveFile } from '../lib/pipeline/save-file';
 
 const FAKE_ENGINE = Boolean(import.meta.env.WXT_FAKE_ENGINE);
 const RECONNECT_DELAYS_MS = [250, 1_000, 3_000, 10_000];
@@ -242,6 +243,7 @@ export default defineContentScript({
       runner = new DumpRunner({
         adapter,
         client: active,
+        isTranscribed: (message) => records.has(messageKey(message)),
         onTranscript: (record) => {
           records.set(messageKey(record), record);
           const ref = adapter?.findMessage(record.chatId, record.messageId) ?? null;
@@ -293,6 +295,7 @@ export default defineContentScript({
       });
       nextClient.on('dump.request', (request) => void runDump(request));
       nextClient.on('dump.cancel', ({ dumpId }) => runner?.cancel(dumpId));
+      nextClient.on('dump.file', ({ file }) => saveFile(file));
     }
 
     function scheduleReconnect(attempt: number): void {

@@ -27,6 +27,11 @@ export interface DumpRunnerOptions {
   /** Called with every finished record, e.g. to render the inline transcript. */
   readonly onTranscript?: (record: TranscriptRecord) => void;
   readonly onFailure?: (message: VoiceMessageRef, error: unknown) => void;
+  /**
+   * Notes that already have a stored transcript are not transcribed again: the
+   * export reads them from the history. They still count as done.
+   */
+  readonly isTranscribed?: (message: VoiceMessageRef) => boolean;
 }
 
 export class DumpRunner {
@@ -35,6 +40,7 @@ export class DumpRunner {
   private readonly onProgress?: (report: DumpProgressReport) => void;
   private readonly onTranscript?: (record: TranscriptRecord) => void;
   private readonly onFailure?: (message: VoiceMessageRef, error: unknown) => void;
+  private readonly isTranscribed?: (message: VoiceMessageRef) => boolean;
   private controller: AbortController | null = null;
   private current: DumpRequest | null = null;
   private currentJobId: string | null = null;
@@ -45,6 +51,7 @@ export class DumpRunner {
     this.onProgress = options.onProgress;
     this.onTranscript = options.onTranscript;
     this.onFailure = options.onFailure;
+    this.isTranscribed = options.isTranscribed;
   }
 
   get running(): DumpRequest | null {
@@ -95,6 +102,12 @@ export class DumpRunner {
 
       for (const message of enumeration.messages) {
         if (controller.signal.aborted) break;
+        if (this.isTranscribed?.(message) === true) {
+          transcribed += 1;
+          processed += 1;
+          this.emit(report());
+          continue;
+        }
         try {
           const audio = await this.adapter.readAudio(message);
           if (controller.signal.aborted) break;

@@ -28,6 +28,7 @@ import type { AudioChunkPayload } from '../transport/chunking';
 import type { EngineStatus } from './engine';
 import type { VoiceMessageRef } from './whatsapp';
 import type { DumpProgressReport, DumpReport, DumpRequest } from './dump';
+import type { ExportedFile } from '../export';
 
 export const PAGE_PORT_NAME = 'wts:page';
 
@@ -88,6 +89,11 @@ export type PageEvents = {
   'engine.status': EngineStatus;
   /** Start (or resume) a dump in this tab. */
   'dump.request': DumpRequest;
+  /**
+   * The finished dump's file. The tab that ran the dump saves it, so the user
+   * gets the file even when the popup was closed long before the end.
+   */
+  'dump.file': { dumpId: string; file: ExportedFile };
   /** Stop the walk and cancel any running transcription of that dump. */
   'dump.cancel': { dumpId: string };
 };
