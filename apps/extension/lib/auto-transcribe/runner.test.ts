@@ -580,6 +580,18 @@ describe('queue runner', () => {
     harness.runner.dispose();
   });
 
+  it('retries a note whose job never settles instead of freezing the queue', async () => {
+    const harness = setup({ messages: [ref('a', NOW - HOUR)], extra: { jobTimeoutMs: 20 } });
+    await harness.runner.start();
+    await harness.runner.queueChat('chat-1');
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await flush();
+    // The first job was never resolved; the queue moved on and tried again.
+    expect(harness.jobs.length).toBeGreaterThan(1);
+    expect(harness.runner.snapshot().running).toBeNull();
+    harness.runner.dispose();
+  });
+
   it('does not bring back a note the user cleared', async () => {
     const messages = [ref('a', NOW - 2 * HOUR), ref('b', NOW - HOUR)];
     const harness = setup({ messages });

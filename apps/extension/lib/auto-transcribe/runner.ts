@@ -9,6 +9,7 @@
  */
 
 import {
+  AppError,
   isAutoTranscribe,
   type ChatEnumerationOptions,
   type ChatListEntry,
@@ -108,6 +109,11 @@ export interface QueueRunnerOptions {
   readonly sleep?: (ms: number) => Promise<void>;
   /** How long to wait before trying again after a missing model or a lost connection. */
   readonly retryMs?: number;
+  /**
+   * Longest a single note may take (read + upload + transcription) before it is
+   * treated as lost and retried, so a dead worker can never freeze the queue.
+   */
+  readonly jobTimeoutMs?: number;
   /** How often to look for chats with new activity; `0` disables the timer (tests). */
   readonly pollMs?: number;
 }
@@ -143,6 +149,7 @@ const MODEL_ERRORS = new Set(['model_not_installed', 'model_load_failed', 'engin
 const TRANSIENT_ERRORS = new Set(['cancelled', 'timeout', 'network_error']);
 const MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_MS = 15_000;
+const DEFAULT_JOB_TIMEOUT_MS = 10 * 60_000;
 /** A note sent up to this long before the chat was opened still counts as new. */
 const NEW_SKEW_MS = 60_000;
 
@@ -173,6 +180,27 @@ function normalizeAvailability(value: ModelAvailability | boolean): ModelAvailab
   return value;
 }
 
+/** Rejects with a transient `timeout` error if `work` does not settle in time. */
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  if (ms <= 0) return work;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      console.warn('[wts] a note took too long and will be retried');
+      reject(new AppError('timeout', 'A transcrição demorou demais e será tentada de novo'));
+    }, ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
   const now = options.now ?? (() => Date.now());
   const sleep =
@@ -180,6 +208,7 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const retryMs = options.retryMs ?? DEFAULT_RETRY_MS;
   const pollMs = options.pollMs ?? SCAN_POLL_MS;
+  const jobTimeoutMs = options.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
 
   /** Notes the user cleared from the queue; scans do not bring them back. */
   const dismissed = new Set<string>();
@@ -307,8 +336,13 @@ export function createQueueRunner(options: QueueRunnerOptions): QueueRunner {
   /** Runs one entry; `wait` means the queue must stop until something changes. */
   const runEntry = async (entry: QueueEntry): Promise<Outcome> => {
     try {
-      const audio = await options.adapter.readAudio(entry);
-      const record = await options.transcribe(entry, audio);
+      const record = await withTimeout(
+        (async () => {
+          const audio = await options.adapter.readAudio(entry);
+          return options.transcribe(entry, audio);
+        })(),
+        jobTimeoutMs,
+      );
       attempts.delete(entry.key);
       await publish(clearFailure(snapshotState, entry.key, now()));
       options.onRecord?.(record);

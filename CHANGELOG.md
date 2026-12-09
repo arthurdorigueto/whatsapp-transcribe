@@ -7,6 +7,15 @@ versions may still change behaviour).
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-09
+
+### Fixed
+
+- **The automatic queue no longer freezes.** A background that stopped answering
+  could leave the queue stuck on "N na fila" with nothing being transcribed.
+  Requests to the background now time out after 60 s, and a note that takes more
+  than 10 minutes is retried instead of holding the queue.
+
 ### Changed
 
 - **Firefox: signed by Mozilla, permanent install from the `.xpi`.** The signed

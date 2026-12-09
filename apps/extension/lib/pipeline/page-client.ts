@@ -47,6 +47,8 @@ interface PendingJob {
   readonly reject: (error: unknown) => void;
 }
 
+const PAGE_RPC_TIMEOUT_MS = 60_000;
+
 export class PageClient {
   private readonly peer: ReturnType<typeof createRpcPeerFromPort<PageMethods, PageEvents>>;
   private readonly pending = new Map<string, PendingJob>();
@@ -57,7 +59,9 @@ export class PageClient {
   constructor(port: RuntimePortLike) {
     this.peer = createRpcPeerFromPort<PageMethods, PageEvents>(port, {
       idPrefix: 'page',
-      timeoutMs: 0,
+      // Never wait forever on a background that went away: a hung request would
+      // freeze the whole transcription queue without any error.
+      timeoutMs: PAGE_RPC_TIMEOUT_MS,
     });
 
     this.disposers.push(
