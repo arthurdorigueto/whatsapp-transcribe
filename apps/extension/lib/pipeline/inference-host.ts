@@ -193,7 +193,17 @@ export function serveInferenceHost(
     return status;
   };
 
+  /**
+   * The engine releases its model by itself after an idle period without
+   * telling anyone, so the cached status can be stale. Ask the worker.
+   */
+  const refreshStatus = async (): Promise<EngineStatus> => {
+    if (engine !== null) engineStatus = await engine.request('engine.status', {});
+    return engineStatus;
+  };
+
   const initEngine = async (maxThreads?: number): Promise<EngineStatus> => {
+    await refreshStatus();
     if (engineStatus.state === 'ready' || engineStatus.state === 'loading-model') {
       return engineStatus;
     }
@@ -219,7 +229,8 @@ export function serveInferenceHost(
 
       loadingForJob = job.jobId;
       try {
-        if (engineStatus.modelId !== job.modelId) {
+        // `initEngine` may report ready for an engine that already unloaded.
+        if ((await refreshStatus()).modelId !== job.modelId) {
           await loadModel(job.modelId);
         }
       } finally {
@@ -265,7 +276,7 @@ export function serveInferenceHost(
     return {};
   });
 
-  peer.handle('engine.status', async () => engineStatus);
+  peer.handle('engine.status', async () => refreshStatus());
 
   peer.handle('models.available', async () => store.listAvailable());
   peer.handle('models.installed', async () => store.listInstalled());

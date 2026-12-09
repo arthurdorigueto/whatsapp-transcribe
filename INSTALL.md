@@ -64,7 +64,7 @@ apps/extension/.output/chrome-mv3
 ```
 
 Para gerar também a versão do Firefox: `npm run build` (saída em
-`apps/extension/.output/firefox-mv3` — **não testada**, veja a seção 8).
+`apps/extension/.output/firefox-mv2`, uma extensão MV2 com página de fundo persistente; veja a seção 8).
 
 ## 3. Carregar no Chrome
 

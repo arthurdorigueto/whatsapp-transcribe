@@ -49,7 +49,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build:chrome      # output: apps/extension/.output/chrome-mv3
-npm run build             # Chrome and Firefox
+npm run build             # Chrome and Firefox (Firefox output: apps/extension/.output/firefox-mv2)
 ```
 
 Load `apps/extension/.output/chrome-mv3` with **Load unpacked**. Set `TRANSCRIBE_WASM_CACHE` to reuse an existing engine cache.

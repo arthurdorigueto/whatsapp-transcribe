@@ -147,6 +147,26 @@ describe('pipeline end to end (fake engine, real RPC hops)', () => {
     harness.link.dispose();
   });
 
+  it('reloads the model when the engine released it on its own after being idle', async () => {
+    const engine = createFakeEngine();
+    const harness = createHarness(engine);
+    await harness.client.ping();
+    await harness.client.transcribe({ audio: AUDIO, message: MESSAGE });
+    expect(engine.status().modelId).toBe('fake-tiny');
+
+    // What the real engine's idle timer does: no event reaches the host.
+    await engine.unloadModel();
+    expect(engine.status().modelId).toBeNull();
+
+    const record = await harness.client.transcribe({
+      audio: AUDIO,
+      message: { ...MESSAGE, messageId: 'msg-2' },
+    });
+    expect(record.text).toContain('transcrito pelo motor de teste');
+    expect(engine.status().modelId).toBe('fake-tiny');
+    expect((await harness.client.engineStatus()).modelId).toBe('fake-tiny');
+  });
+
   it('reports a cancelled job through the page protocol', async () => {
     const harness = createHarness();
     await harness.client.ping();

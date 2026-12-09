@@ -83,9 +83,9 @@ the queue keep running in the background while it is closed.
 
 Per browser:
 
-| Concern | Chrome (MV3) | Firefox (MV3) |
+| Concern | Chrome (MV3) | Firefox (MV2) |
 | --- | --- | --- |
-| Background | service worker | event page (`background.scripts`) |
+| Background | service worker | persistent background page (`background.scripts`, `persistent: true`) |
 | Inference host | offscreen document (`offscreen` permission, `chrome.offscreen`) | background page itself (has DOM + WebAudio) |
 | Cross-origin isolation | `cross_origin_embedder_policy` + `cross_origin_opener_policy` in the manifest | not available → single-threaded |
 | Worker | dedicated worker from the offscreen document | dedicated worker from the background page |
@@ -95,6 +95,13 @@ Per browser:
 The difference is hidden behind the *inference link*: the background always
 talks to the inference host through the same `InferenceMethods` port API. The
 app picks a host (offscreen vs self) once, at startup.
+
+Firefox ships **MV2** on purpose: an MV3 event page is killed ~30 s after the
+last event and takes the engine (~1 GB of wasm heap) with it, while a persistent
+MV2 page stays alive. Measurements and alternatives are in
+`docs/research/firefox-engine-hosting.md`. `wxt.config.ts` selects MV2 for
+`-b firefox` (`WXT_FIREFOX_MV3=1` builds the MV3 variant for experiments); the
+output is `.output/firefox-mv2`.
 
 Why the model store lives in the inference host and not in the background:
 
@@ -384,7 +391,7 @@ Decisions:
 - Base64 chunk protocol with per-frame ack (JSON-safe, bounded memory).
 - Decoding in the inference host, not in the content script (WebAudio is
   unavailable in the page context without leaking audio).
-- Firefox MV3 with `background.scripts`; Chrome MV3 with a service worker plus
+- Firefox MV2 with a persistent `background.scripts` page; Chrome MV3 with a service worker plus
   offscreen document. The offscreen document owns the model store and the
   engine worker, because a 500 MB download outlives a service worker and a
   `File` cannot cross extension messaging.

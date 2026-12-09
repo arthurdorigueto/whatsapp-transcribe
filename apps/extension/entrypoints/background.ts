@@ -40,11 +40,7 @@ const IS_FIREFOX = import.meta.env.BROWSER === 'firefox';
 
 interface OffscreenApi {
   hasDocument?: () => Promise<boolean>;
-  createDocument(options: {
-    url: string;
-    reasons: string[];
-    justification: string;
-  }): Promise<void>;
+  createDocument(options: { url: string; reasons: string[]; justification: string }): Promise<void>;
 }
 
 interface PanelDumpStartMessage {
@@ -75,69 +71,84 @@ function createInferenceLink(): InferenceLink {
       await api.createDocument({
         url: browser.runtime.getURL('/offscreen.html'),
         reasons: ['WORKERS'],
-        justification:
-          'Transcrever áudio localmente precisa de um DOM para o worker do modelo.',
+        justification: 'Transcrever áudio localmente precisa de um DOM para o worker do modelo.',
       });
     },
   });
 }
 
-export default defineBackground(() => {
-  const kv = createBrowserKeyValueStore(browser.storage.local as unknown as StorageAreaLike);
-  const link = createInferenceLink();
-  const service = new PipelineService({
-    link,
-    settings: createSettingsStore(kv),
-    transcripts: createTranscriptStore(kv),
-    version: browser.runtime.getManifest().version,
-  });
+export default defineBackground({
+  // Firefox ships MV2 with a persistent page (see docs/research/firefox-engine-hosting.md).
+  persistent: true,
+  main() {
+    const kv = createBrowserKeyValueStore(browser.storage.local as unknown as StorageAreaLike);
+    const link = createInferenceLink();
+    // Browser-driven end-to-end runs cannot open `moz-extension://` pages by URL,
+    // so a test build (`WXT_E2E_POPUP_TAB=1`) opens the popup as a tab itself.
+    if (import.meta.env.WXT_E2E_POPUP_TAB) {
+      void browser.tabs.create({
+        url: browser.runtime.getURL('/popup.html'),
+        active: false,
+      });
+    }
+    const service = new PipelineService({
+      link,
+      settings: createSettingsStore(kv),
+      transcripts: createTranscriptStore(kv),
+      version: browser.runtime.getManifest().version,
+    });
 
-  browser.runtime.onConnect.addListener((port) => {
-    if (port.name === PAGE_PORT_NAME) {
-      const session = service.attachPage(port);
-      port.onDisconnect.addListener(() => service.detachPage(session.id));
-      return;
-    }
-    if (port.name === UI_PORT_NAME) {
-      service.attachUi(port);
-      return;
-    }
-    if (port.name === INFERENCE_PORT_NAME && link instanceof PortBoundInferenceLink) {
-      link.attachPort(port);
-    }
-  });
-
-  browser.runtime.onMessage.addListener((message: unknown) => {
-    if (typeof message !== 'object' || message === null) return undefined;
-    const typed = message as Partial<PanelDumpStartMessage> | Partial<PanelDumpCancelMessage>;
-    if (typed.type === 'wts:dump.start') {
-      const start = typed as Partial<PanelDumpStartMessage>;
-      const request: DumpStartOptions = {
-        ...(start.chatId === undefined ? {} : { chatId: start.chatId }),
-        ...(start.modelId === undefined ? {} : { modelId: start.modelId }),
-        ...(start.language === undefined ? {} : { language: start.language as LanguageCode | 'auto' }),
-        ...(start.exportFormat === undefined ? {} : { exportFormat: start.exportFormat }),
-        ...(start.maxVoiceMessages === undefined ? {} : { maxVoiceMessages: start.maxVoiceMessages }),
-      };
-      return service
-        .startDump(request)
-        .then((status) => ({ ok: true, dumpId: status.dumpId }))
-        .catch((error: unknown) => ({
-          ok: false,
-          error: error instanceof Error ? error.message : 'Falha ao iniciar a transcrição',
-        }));
-    }
-    if (typed.type === 'wts:dump.cancel') {
-      try {
-        const status = service.cancelDump((typed as PanelDumpCancelMessage).dumpId);
-        return Promise.resolve({ ok: true, dumpId: status.dumpId });
-      } catch (error) {
-        return Promise.resolve({
-          ok: false,
-          error: error instanceof Error ? error.message : 'Falha ao cancelar a transcrição',
-        });
+    browser.runtime.onConnect.addListener((port) => {
+      if (port.name === PAGE_PORT_NAME) {
+        const session = service.attachPage(port);
+        port.onDisconnect.addListener(() => service.detachPage(session.id));
+        return;
       }
-    }
-    return undefined;
-  });
+      if (port.name === UI_PORT_NAME) {
+        service.attachUi(port);
+        return;
+      }
+      if (port.name === INFERENCE_PORT_NAME && link instanceof PortBoundInferenceLink) {
+        link.attachPort(port);
+      }
+    });
+
+    browser.runtime.onMessage.addListener((message: unknown) => {
+      if (typeof message !== 'object' || message === null) return undefined;
+      const typed = message as Partial<PanelDumpStartMessage> | Partial<PanelDumpCancelMessage>;
+      if (typed.type === 'wts:dump.start') {
+        const start = typed as Partial<PanelDumpStartMessage>;
+        const request: DumpStartOptions = {
+          ...(start.chatId === undefined ? {} : { chatId: start.chatId }),
+          ...(start.modelId === undefined ? {} : { modelId: start.modelId }),
+          ...(start.language === undefined
+            ? {}
+            : { language: start.language as LanguageCode | 'auto' }),
+          ...(start.exportFormat === undefined ? {} : { exportFormat: start.exportFormat }),
+          ...(start.maxVoiceMessages === undefined
+            ? {}
+            : { maxVoiceMessages: start.maxVoiceMessages }),
+        };
+        return service
+          .startDump(request)
+          .then((status) => ({ ok: true, dumpId: status.dumpId }))
+          .catch((error: unknown) => ({
+            ok: false,
+            error: error instanceof Error ? error.message : 'Falha ao iniciar a transcrição',
+          }));
+      }
+      if (typed.type === 'wts:dump.cancel') {
+        try {
+          const status = service.cancelDump((typed as PanelDumpCancelMessage).dumpId);
+          return Promise.resolve({ ok: true, dumpId: status.dumpId });
+        } catch (error) {
+          return Promise.resolve({
+            ok: false,
+            error: error instanceof Error ? error.message : 'Falha ao cancelar a transcrição',
+          });
+        }
+      }
+      return undefined;
+    });
+  },
 });

@@ -5,6 +5,16 @@ import { pipelineManifest } from './lib/pipeline/manifest';
 import { uiManifest } from './lib/ui/manifest';
 
 /**
+ * Chrome ships MV3 (offscreen document). Firefox ships MV2 with a persistent
+ * background page unless `WXT_FIREFOX_MV3=1` is set (kept for measurements; see
+ * docs/research/firefox-engine-hosting.md).
+ */
+function targetManifestVersion(): 2 | 3 {
+  const firefox = process.argv.some((arg, i) => arg === 'firefox' && process.argv[i - 1] === '-b');
+  return firefox && process.env.WXT_FIREFOX_MV3 !== '1' ? 2 : 3;
+}
+
+/**
  * Extension config: only composition. Everything browser specific lives in the
  * manifest fragments below, so feature work rarely has to touch this file:
  *
@@ -19,8 +29,7 @@ import { uiManifest } from './lib/ui/manifest';
  * gets no `key`.
  */
 export default defineConfig({
-  // Firefox defaults to MV2 in WXT; both targets must ship MV3.
-  manifestVersion: 3,
+  manifestVersion: targetManifestVersion(),
   manifest: ({ browser }) => ({
     name: PRODUCT_NAME,
     short_name: PRODUCT_SHORT_NAME,
