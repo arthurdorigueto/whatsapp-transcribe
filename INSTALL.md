@@ -5,6 +5,7 @@ O áudio nunca é enviado para nenhum servidor: o modelo roda dentro do navegado
 
 Este guia é para quem vai instalar e usar a extensão. O caminho mais simples é baixar a
 extensão pronta de uma release (seção 2); compilar do código-fonte é opcional.
+Para o **Firefox** (experimental, instalação temporária), veja a seção 10.
 
 ---
 
@@ -185,11 +186,36 @@ Testado de ponta a ponta, com build real (sem simulações), em macOS Apple Sili
 
 **Não testado** — trate como não verificado:
 
-- Firefox (a extensão compila, mas nunca foi usada de verdade; a versão com threads do
-  motor travava, então o app roda sempre com uma thread);
+- Firefox no WhatsApp Web de verdade (só foi testado numa página local que imita o WhatsApp,
+  com o motor real; veja a seção 10 e `docs/research/firefox-e2e.md`);
 - Windows e Linux;
 - o WhatsApp Web de verdade: os testes usaram uma página local que imita as mensagens de
   voz, com o mesmo formato de áudio (Opus/OGG) copiado do WhatsApp;
 - modelos grandes (Whisper Medium/Large) e quantizações diferentes de `Q8_0`/`Q4_K_M`;
 - transcrição automática, exportação `srt`/`vtt`/`json`/`md` e o download em massa de
   áudios no navegador (esses caminhos têm teste automatizado, mas não foram clicados à mão).
+
+---
+
+## 10. Firefox (experimental, instalação temporária)
+
+A release traz também `whatsapp-transcribe-firefox-vX.Y.Z.zip` (e o `.sha256`). Ele **não é
+assinado**, então o Firefox 128 ou mais recente só o mantém até você fechar o navegador. A
+instalação permanente virá da extensão assinada, quando ela for publicada.
+
+1. Baixe o zip do Firefox na página de **Releases** (não precisa descompactar).
+2. No Firefox, abra `about:debugging#/runtime/this-firefox`.
+3. Clique em **Carregar extensão temporária...** (*Load Temporary Add-on...*) e escolha o zip
+   (ou o `manifest.json` de uma pasta descompactada).
+4. Abra <https://web.whatsapp.com>, use o botão da extensão na barra para baixar o modelo e
+   depois o botão **Transcrever** nas mensagens de voz, como no Chrome.
+5. Ao reiniciar o Firefox, a extensão some: repita os passos 2 e 3.
+
+Para compilar o Firefox do código-fonte: `npm run build:firefox` (saída em
+`apps/extension/.output/firefox-mv2`) ou, para a compilação limpa descrita para os revisores,
+`npm run build-for-amo` (veja o `BUILD.md`).
+
+O que foi testado no Firefox: Firefox 162 (headless, macOS Apple Silicon), build MV2 com o
+motor real e o modelo baixado pela própria extensão, numa página local que imita o WhatsApp
+Web (fila automática, varredura de todas as conversas, descarregamento por ociosidade). O
+WhatsApp Web de verdade **não** foi usado no Firefox.

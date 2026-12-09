@@ -12,7 +12,7 @@ the model you choose.
 - **Export.** TXT, Markdown, JSON, SRT and VTT.
 - **Works offline** once the model is downloaded.
 
-> **Status:** early (`0.x`). Chrome (and other Chromium browsers) first; Firefox is being finished.
+> **Status:** early (`0.x`). Chrome (and other Chromium browsers) first. Firefox works as an unsigned, temporary add-on for now (experimental); a signed add-on is planned.
 > The extension UI is in Brazilian Portuguese.
 
 ## Download
@@ -40,6 +40,17 @@ The design is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Requirements: Chrome 116 or newer (or another Chromium browser), about 600 MB of disk for the recommended model and about 700 MB of free memory while transcribing. More detail in [INSTALL.md](INSTALL.md) (Portuguese).
 
+### Firefox (experimental, temporary add-on)
+
+The release also has `whatsapp-transcribe-firefox-vX.Y.Z.zip`. It is not signed yet, so Firefox 128 or newer only keeps it until you close the browser:
+
+1. Download the Firefox zip from the [Releases](../../releases) page (no need to unzip it).
+2. Open `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on...**.
+3. Select the zip, open <https://web.whatsapp.com> and use the toolbar button as in Chrome.
+4. After restarting Firefox, repeat steps 2 and 3. A permanent install will come from the signed add-on once it is published.
+
+Reviewers: `whatsapp-transcribe-source-vX.Y.Z.zip` and [BUILD.md](BUILD.md) rebuild the Firefox extension from source with `npm run build-for-amo`.
+
 ## Build from source
 
 Requirements: Node.js 22+ and npm. The first build also compiles the WebAssembly engine, which needs `git`, `cmake` 3.20+, `python3` and a C++ toolchain; it downloads about 2.2 GB of tools into `.cache/engine-wasm/` and takes a while. Later builds reuse it.
@@ -50,6 +61,7 @@ npm run typecheck
 npm test
 npm run build:chrome      # output: apps/extension/.output/chrome-mv3
 npm run build             # Chrome and Firefox (Firefox output: apps/extension/.output/firefox-mv2)
+npm run build-for-amo     # clean, deterministic Firefox build (see BUILD.md)
 ```
 
 Load `apps/extension/.output/chrome-mv3` with **Load unpacked**. Set `TRANSCRIBE_WASM_CACHE` to reuse an existing engine cache.
@@ -87,6 +99,8 @@ Models are GGUF files published by the `handy-computer` organisation on [Hugging
 2. Descompacte numa pasta que você vai manter (o Chrome carrega a extensão dessa pasta; não apague nem mova depois).
 3. Abra `chrome://extensions`, ligue o **Modo do desenvolvedor**, clique em **Carregar sem compactação** e escolha a pasta descompactada (a que contém o `manifest.json`).
 4. Abra <https://web.whatsapp.com>, baixe um modelo pelo botão da extensão na barra do navegador e use o botão **Transcrever** em qualquer mensagem de voz.
+
+**Firefox (experimental):** baixe `whatsapp-transcribe-firefox-vX.Y.Z.zip` na mesma página, abra `about:debugging#/runtime/this-firefox`, clique em **Carregar extensão temporária...** e escolha o zip. Como ainda não é assinado, ele vale só até fechar o Firefox; a instalação permanente virá da extensão assinada, quando for publicada. Detalhes em [INSTALL.md](INSTALL.md) (seção 10).
 
 **Para compilar:** `npm ci && npm run build:chrome` (a primeira vez compila o motor WebAssembly e baixa ~2,2 GB de ferramentas). Guia completo em [INSTALL.md](INSTALL.md).
 

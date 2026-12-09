@@ -1,6 +1,6 @@
 **Local Transcribe for WhatsApp Web ${VERSION}**: transcribes WhatsApp Web voice messages on your own computer, with no server and no account.
 
-## Download
+## Download (Chrome)
 
 Get **`${ZIP}`** from the *Assets* list below, then:
 
@@ -13,6 +13,16 @@ sha256: `${SHA256}`
 
 Requires Chrome 116 or newer (or another Chromium browser).
 
+## Firefox (experimental)
+
+Get **`${FIREFOX_ZIP}`** from the *Assets* list below (sha256: `${FIREFOX_SHA256}`). This zip is **not signed**, so it works as a temporary add-on only:
+
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on...** and select the zip (no need to unzip it).
+3. It stays until you close Firefox; repeat the steps next time.
+
+A permanent install will come from the signed add-on once it is published. Requires Firefox 128 or newer. The reviewers' source archive is **`${SOURCE_ZIP}`** (see `BUILD.md` inside it).
+
 ## Good to know
 
 - The speech model (about 500 MB) is downloaded on first use from Hugging Face. Apart from that download and an optional refresh of the model list, nothing leaves your computer: audio and transcripts stay local.
@@ -22,7 +32,7 @@ Requires Chrome 116 or newer (or another Chromium browser).
 
 **Local Transcribe para WhatsApp Web ${VERSION}**: transcreve as mensagens de voz do WhatsApp Web no seu computador, sem servidor e sem conta.
 
-## Baixar
+## Baixar (Chrome)
 
 Baixe **`${ZIP}`** na lista *Assets* abaixo e depois:
 
@@ -34,6 +44,16 @@ Baixe **`${ZIP}`** na lista *Assets* abaixo e depois:
 sha256: `${SHA256}`
 
 Requer Chrome 116 ou mais recente (ou outro navegador baseado em Chromium).
+
+## Firefox (experimental)
+
+Baixe **`${FIREFOX_ZIP}`** na lista *Assets* abaixo (sha256: `${FIREFOX_SHA256}`). Este zip **não é assinado**, então funciona só como extensão temporária:
+
+1. Abra `about:debugging#/runtime/this-firefox`.
+2. Clique em **Carregar extensão temporária...** e escolha o zip (não precisa descompactar).
+3. Ela fica até você fechar o Firefox; repita os passos na próxima vez.
+
+A instalação permanente virá da extensão assinada, quando ela for publicada. Requer Firefox 128 ou mais recente. O código-fonte para os revisores é **`${SOURCE_ZIP}`** (veja o `BUILD.md` dentro dele).
 
 ## Bom saber
 

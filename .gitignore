@@ -45,4 +45,4 @@ keys/
 *.log
 .idea/
 .vscode/*
-!.vscode/extensions.json
+!.vscode/extensions.jsondist-release/

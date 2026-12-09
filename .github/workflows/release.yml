@@ -53,49 +53,93 @@ jobs:
       - name: Build Chrome extension
         run: npm run build:chrome
 
+      - name: Build Firefox extension
+        run: npm run build:firefox
+
+      # Three assets, each with the same version as the tag:
+      #   chrome zip   (apps/extension/.output/chrome-mv3, manifest.json at the root)
+      #   firefox zip  (apps/extension/.output/firefox-mv2, manifest.json at the root)
+      #   source zip   (git archive of the tagged tree: no .git, no node_modules;
+      #                 what addons.mozilla.org reviewers need, see BUILD.md)
+      # Chrome and Firefox zips also get a .sha256.
       - name: Package
         id: package
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          name="whatsapp-transcribe-chrome-v${VERSION}.zip"
           out="$PWD/dist-release"
           mkdir -p "$out"
-          (cd apps/extension/.output/chrome-mv3 && zip -r -X "$out/$name" .)
-          # manifest.json must be at the zip root and carry the tag's version.
-          unzip -p "$out/$name" manifest.json > /tmp/manifest.json
+
+          chrome="whatsapp-transcribe-chrome-v${VERSION}.zip"
+          firefox="whatsapp-transcribe-firefox-v${VERSION}.zip"
+          source="whatsapp-transcribe-source-v${VERSION}.zip"
+
+          (cd apps/extension/.output/chrome-mv3 && zip -r -X "$out/$chrome" .)
+          (cd apps/extension/.output/firefox-mv2 && zip -r -X "$out/$firefox" .)
+          git archive --format=zip --prefix="whatsapp-transcribe-source-v${VERSION}/" -o "$out/$source" HEAD
+
+          # manifest.json must be at each zip root and carry the tag's version.
+          unzip -p "$out/$chrome" manifest.json > /tmp/manifest-chrome.json
+          unzip -p "$out/$firefox" manifest.json > /tmp/manifest-firefox.json
           node -e '
-            const m = JSON.parse(require("fs").readFileSync("/tmp/manifest.json", "utf8"));
+            const fs = require("fs");
             const full = process.env.VERSION;
             const want = full.split("-")[0];
-            if (m.version !== want) { console.error(`manifest version ${m.version} != ${want}`); process.exit(1); }
-            // A prerelease (1.0.0-rc.1) keeps the full string in version_name.
-            if (full !== want && m.version_name !== full) { console.error(`manifest version_name ${m.version_name} != ${full}`); process.exit(1); }
+            const chrome = JSON.parse(fs.readFileSync("/tmp/manifest-chrome.json", "utf8"));
+            const firefox = JSON.parse(fs.readFileSync("/tmp/manifest-firefox.json", "utf8"));
+            const fail = (message) => { console.error(message); process.exit(1); };
+            if (chrome.manifest_version !== 3) fail(`chrome manifest_version ${chrome.manifest_version} != 3`);
+            if (firefox.manifest_version !== 2) fail(`firefox manifest_version ${firefox.manifest_version} != 2`);
+            for (const [name, m] of [["chrome", chrome], ["firefox", firefox]]) {
+              if (m.version !== want) fail(`${name} manifest version ${m.version} != ${want}`);
+            }
+            // Chrome keeps a prerelease (1.0.0-rc.1) in version_name; Firefox has no such field.
+            if (full !== want && chrome.version_name !== full) fail(`chrome version_name ${chrome.version_name} != ${full}`);
           '
-          (cd "$out" && sha256sum "$name" > "$name.sha256")
+
+          # The source archive must not carry dependencies or git data. The listing
+          # goes to a file first: `grep -q` closing the pipe early would make
+          # `unzip` fail under pipefail.
+          unzip -Z1 "$out/$source" > /tmp/source-files.txt
+          if grep -qE '(^|/)(node_modules|\.git)/' /tmp/source-files.txt; then
+            echo "::error::the source archive contains node_modules or .git"; exit 1
+          fi
+          if ! grep -qx "whatsapp-transcribe-source-v${VERSION}/BUILD.md" /tmp/source-files.txt; then
+            echo "::error::BUILD.md missing from the source archive"; exit 1
+          fi
+
+          (cd "$out" && sha256sum "$chrome" > "$chrome.sha256" && sha256sum "$firefox" > "$firefox.sha256")
           ls -l "$out"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(cut -d' ' -f1 "$out/$name.sha256")" >> "$GITHUB_OUTPUT"
+          {
+            echo "chrome=$chrome"
+            echo "firefox=$firefox"
+            echo "source=$source"
+            echo "chrome_sha256=$(cut -d' ' -f1 "$out/$chrome.sha256")"
+            echo "firefox_sha256=$(cut -d' ' -f1 "$out/$firefox.sha256")"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.version.outputs.version }}
-          ZIP: ${{ steps.package.outputs.name }}
-          SHA256: ${{ steps.package.outputs.sha256 }}
+          ZIP: ${{ steps.package.outputs.chrome }}
+          SHA256: ${{ steps.package.outputs.chrome_sha256 }}
+          FIREFOX_ZIP: ${{ steps.package.outputs.firefox }}
+          FIREFOX_SHA256: ${{ steps.package.outputs.firefox_sha256 }}
+          SOURCE_ZIP: ${{ steps.package.outputs.source }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           set -euo pipefail
           # The body is .github/release-notes.md (edit the text there; it must start
-          # with the bold description line). Only the three placeholders below are
+          # with the bold description line). Only the placeholders below are
           # filled, with plain bash (no extra tools); the generated changelog is
           # appended by --generate-notes.
           notes="$(cat .github/release-notes.md)"
-          notes="${notes//'${VERSION}'/$VERSION}"
-          notes="${notes//'${ZIP}'/$ZIP}"
-          notes="${notes//'${SHA256}'/$SHA256}"
+          for name in VERSION ZIP SHA256 FIREFOX_ZIP FIREFOX_SHA256 SOURCE_ZIP; do
+            notes="${notes//"\${$name}"/${!name}}"
+          done
           if [[ "$notes" == *'${'* ]]; then echo "::error::unfilled placeholder in the release notes"; exit 1; fi
           if [[ "$notes" != '**Local Transcribe'* ]]; then echo "::error::release notes must start with the description line"; exit 1; fi
           printf '%s\n' "$notes" > /tmp/release-notes.md
@@ -103,6 +147,8 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease); fi
           gh release create "$TAG" \
             "dist-release/$ZIP" "dist-release/$ZIP.sha256" \
+            "dist-release/$FIREFOX_ZIP" "dist-release/$FIREFOX_ZIP.sha256" \
+            "dist-release/$SOURCE_ZIP" \
             --title "$TAG" \
             --notes-file /tmp/release-notes.md \
             --generate-notes \
