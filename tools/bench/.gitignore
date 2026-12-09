@@ -1,0 +1,12 @@
+# Generated corpus (regenerate with generate_corpus.py)
+corpus/
+
+# Full per-clip outputs and raw CLI logs (regenerate with run_bench.py)
+results/raw/
+results/*.json
+!results/summary.json
+results/results.json
+
+__pycache__/
+*.pyc
+

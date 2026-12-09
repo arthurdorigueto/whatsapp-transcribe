@@ -1,0 +1,48 @@
+# Dependencies and build output
+node_modules/
+dist/
+.output/
+.wxt/
+coverage/
+*.tsbuildinfo
+
+# Caches
+.cache/
+.vite/
+.turbo/
+
+# Model weights are large and must never be committed.
+*.gguf
+*.onnx
+*.bin
+*.safetensors
+
+# Emscripten / native build artifacts
+emsdk/
+wasm/build/
+wasm/dist/
+packages/engine/wasm/*.wasm
+packages/engine/wasm/*.js
+# Emscripten leaves a.out.* behind when a link step fails.
+a.out.js
+a.out.wasm
+a.out.mjs
+
+# Local key material. The public half is committed
+# (`apps/extension/lib/manifest-key.ts`); private keys never are.
+keys/
+*.pem
+
+# briefs, the agent log and the integration notes.
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json

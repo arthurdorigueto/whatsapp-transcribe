@@ -1,0 +1,31 @@
+{
+  "name": "whatsapp-transcribe",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local, private transcription of WhatsApp Web voice messages (Chrome and Firefox extension)",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:wasm": "node packages/engine/scripts/stage-wasm.mjs --ensure",
+    "extension-key": "node apps/extension/scripts/extension-key.mjs",
+    "build": "npm run build:wasm && npm run build --workspace @whatsapp-transcribe/extension",
+    "build:chrome": "npm run build:wasm && npm run build:chrome --workspace @whatsapp-transcribe/extension",
+    "build:firefox": "npm run build:wasm && npm run build:firefox --workspace @whatsapp-transcribe/extension",
+    "dev": "npm run build:wasm && npm run dev --workspace @whatsapp-transcribe/extension",
+    "test": "vitest run && vitest run --config apps/extension/vitest.config.ts",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/extension/.output apps/extension/.wxt"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

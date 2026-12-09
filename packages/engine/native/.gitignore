@@ -1,0 +1,5 @@
+
+# Build output from build.sh (wasm modules are generated, never committed).
+build/
+out/
+a.out.*

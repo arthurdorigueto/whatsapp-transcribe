@@ -1,0 +1,25 @@
+{
+  "name": "@whatsapp-transcribe/extension",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome and Firefox extension that transcribes WhatsApp Web voice notes locally",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "prepare": "wxt prepare",
+    "build": "npm run build:chrome && npm run build:firefox",
+    "build:chrome": "wxt build -b chrome",
+    "build:firefox": "wxt build -b firefox",
+    "typecheck": "wxt prepare && tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@whatsapp-transcribe/core": "*",
+    "@whatsapp-transcribe/engine": "*",
+    "@whatsapp-transcribe/models": "*",
+    "@whatsapp-transcribe/whatsapp": "*"
+  },
+  "devDependencies": {
+    "wxt": "^0.21.5"
+  }
+}

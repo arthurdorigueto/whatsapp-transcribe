@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mock do WhatsApp Web — transcrições inline</title>
+    <style>
+      /* A small, invented WhatsApp Web: enough chrome, wallpaper and bubble
+         types to judge the inline transcript in context. No real data. */
+      :root {
+        color-scheme: light;
+        --wa-app: #f0f2f5;
+        --wa-panel: #ffffff;
+        --wa-header: #f0f2f5;
+        --wa-wallpaper: #efeae2;
+        --wa-wallpaper-dot: rgba(0, 0, 0, 0.035);
+        --wa-text: #111b21;
+        --wa-secondary: #667781;
+        --wa-border: #e9edef;
+        --wa-incoming: #ffffff;
+        --wa-outgoing: #d9fdd3;
+        --wa-hover: #f5f6f6;
+        --wa-accent: #00a884;
+        --wa-check: #53bdeb;
+        --wa-divider: rgba(17, 27, 33, 0.1);
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --wa-app: #111b21;
+        --wa-panel: #202c33;
+        --wa-header: #202c33;
+        --wa-wallpaper: #0b141a;
+        --wa-wallpaper-dot: rgba(255, 255, 255, 0.03);
+        --wa-text: #e9edef;
+        /* WhatsApp's #8696a0 sits at ~2.6:1 on the green bubble; keep the mock
+           readable at screenshot size. */
+        --wa-secondary: #a8b8c0;
+        --wa-border: #2a3942;
+        --wa-incoming: #202c33;
+        --wa-outgoing: #005c4b;
+        --wa-hover: #2a3942;
+        --wa-accent: #00a884;
+        --wa-check: #53bdeb;
+        --wa-divider: rgba(233, 237, 239, 0.14);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      body {
+        background: var(--wa-app);
+        color: var(--wa-text);
+        font: 15px/1.4 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
+        overflow: hidden;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      .wa {
+        display: grid;
+        grid-template-columns: 380px minmax(0, 1fr);
+        height: 100vh;
+      }
+
+      /* ---- Sidebar ---------------------------------------------------- */
+      .sidebar {
+        background: var(--wa-panel);
+        border-right: 1px solid var(--wa-border);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .sidebar__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 16px;
+        background: var(--wa-header);
+        border-bottom: 1px solid var(--wa-border);
+      }
+      .avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font-size: 15px;
+        font-weight: 600;
+        color: #fff;
+        background: linear-gradient(140deg, #3c8d82, #1e5c54);
+        flex: 0 0 40px;
+      }
+      .avatar--small {
+        width: 32px;
+        height: 32px;
+        flex-basis: 32px;
+        font-size: 12px;
+      }
+      .sidebar__icons {
+        display: flex;
+        gap: 18px;
+        color: var(--wa-secondary);
+      }
+      .ico {
+        width: 20px;
+        height: 20px;
+        border-radius: 4px;
+        border: 1.6px solid currentColor;
+        opacity: 0.8;
+      }
+      .ico--round {
+        border-radius: 50%;
+      }
+      .search {
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--wa-border);
+      }
+      .search__box {
+        background: var(--wa-app);
+        border-radius: 8px;
+        padding: 7px 12px;
+        color: var(--wa-secondary);
+        font-size: 13px;
+      }
+      .chats {
+        overflow: hidden;
+      }
+      .chat-row {
+        display: grid;
+        grid-template-columns: 48px minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: center;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--wa-border);
+      }
+      .chat-row--active {
+        background: var(--wa-hover);
+      }
+      .chat-row__name {
+        font-size: 15px;
+        margin: 0 0 1px;
+        font-weight: 400;
+      }
+      .chat-row__preview {
+        margin: 0;
+        font-size: 13px;
+        color: var(--wa-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chat-row__meta {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        font-size: 12px;
+        color: var(--wa-secondary);
+      }
+      .pill {
+        background: var(--wa-accent);
+        color: #111b21;
+        font-size: 11px;
+        font-weight: 600;
+        min-width: 19px;
+        height: 19px;
+        padding: 0 5px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+      }
+
+      /* ---- Chat ------------------------------------------------------- */
+      .chat {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        background: var(--wa-wallpaper);
+        background-image: radial-gradient(var(--wa-wallpaper-dot) 1px, transparent 1px);
+        background-size: 22px 22px;
+      }
+      .chat__head {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 9px 18px;
+        background: var(--wa-header);
+        border-bottom: 1px solid var(--wa-border);
+        flex: 0 0 auto;
+      }
+      .chat__title {
+        margin: 0;
+        font-size: 15.5px;
+        font-weight: 500;
+      }
+      .chat__sub {
+        margin: 0;
+        font-size: 12.5px;
+        color: var(--wa-secondary);
+      }
+      .messages {
+        flex: 1 1 auto;
+        overflow: hidden;
+        padding: 14px 34px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .day {
+        align-self: center;
+        background: var(--wa-panel);
+        color: var(--wa-secondary);
+        font-size: 12px;
+        padding: 5px 12px;
+        border-radius: 7px;
+        box-shadow: 0 1px 1px rgb(0 0 0 / 8%);
+        margin-bottom: 2px;
+      }
+      .row {
+        display: flex;
+        justify-content: flex-start;
+        max-width: 100%;
+      }
+      .row--out {
+        justify-content: flex-end;
+      }
+      .bubble {
+        position: relative;
+        max-width: min(62%, 560px);
+        min-width: 220px;
+        background: var(--wa-incoming);
+        border-radius: 8px;
+        padding: 6px 9px 7px;
+        box-shadow: 0 1px 0.5px rgb(11 20 26 / 13%);
+        color: var(--wa-text);
+      }
+      .message-out .bubble,
+      .bubble--out {
+        background: var(--wa-outgoing);
+      }
+      .bubble__sender {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #1f7a68;
+        margin: 0 0 2px;
+      }
+      :root[data-theme='dark'] .bubble__sender {
+        color: #53bdeb;
+      }
+      .bubble__text {
+        margin: 0;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+
+      /* Fake voice note player */
+      .voice {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 260px;
+        padding: 3px 0 2px;
+      }
+      .voice__play {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 0;
+        background: var(--wa-secondary);
+        flex: 0 0 34px;
+        display: grid;
+        place-items: center;
+        color: var(--wa-incoming);
+      }
+      :root[data-theme='dark'] .voice__play {
+        color: #111b21;
+      }
+      .voice__play::before {
+        content: '';
+        width: 0;
+        height: 0;
+        border-top: 7px solid transparent;
+        border-bottom: 7px solid transparent;
+        border-left: 11px solid currentColor;
+        margin-left: 3px;
+      }
+      .voice__wave {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        height: 26px;
+        flex: 1 1 auto;
+      }
+      .voice__wave i {
+        display: block;
+        width: 3px;
+        border-radius: 2px;
+        background: var(--wa-secondary);
+        opacity: 0.65;
+      }
+      .voice__time {
+        font-size: 12px;
+        color: var(--wa-secondary);
+        flex: 0 0 auto;
+      }
+      .voice__mic {
+        width: 13px;
+        height: 18px;
+        border: 1.6px solid var(--wa-secondary);
+        border-radius: 7px;
+        flex: 0 0 auto;
+      }
+      .bubble__foot {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 4px;
+        margin-top: 2px;
+        font-size: 11px;
+        color: var(--wa-secondary);
+      }
+      .ticks {
+        color: var(--wa-check);
+        letter-spacing: -2px;
+        font-size: 12px;
+      }
+      .composer {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 22px;
+        background: var(--wa-header);
+      }
+      .composer__box {
+        flex: 1 1 auto;
+        background: var(--wa-panel);
+        border-radius: 8px;
+        padding: 11px 14px;
+        color: var(--wa-secondary);
+        font-size: 14px;
+      }
+      .composer__round {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: var(--wa-accent);
+        flex: 0 0 40px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wa">
+      <aside class="sidebar">
+        <div class="sidebar__head">
+          <span class="avatar" aria-hidden="true">EU</span>
+          <span class="sidebar__icons" aria-hidden="true">
+            <span class="ico ico--round"></span>
+            <span class="ico"></span>
+            <span class="ico"></span>
+          </span>
+        </div>
+        <div class="search"><div class="search__box">Pesquisar ou começar uma conversa</div></div>
+        <div class="chats">
+          <div class="chat-row chat-row--active">
+            <span class="avatar" aria-hidden="true">MP</span>
+            <div>
+              <p class="chat-row__name">Equipe Produto</p>
+              <p class="chat-row__preview">Você: consigo sim, levo o resumo…</p>
+            </div>
+            <div class="chat-row__meta"><span>09:22</span><span class="pill">3</span></div>
+          </div>
+          <div class="chat-row">
+            <span class="avatar" aria-hidden="true">AL</span>
+            <div>
+              <p class="chat-row__name">Alice (família)</p>
+              <p class="chat-row__preview">Traz o bolo de cenoura!</p>
+            </div>
+            <div class="chat-row__meta"><span>ontem</span></div>
+          </div>
+          <div class="chat-row">
+            <span class="avatar" aria-hidden="true">JP</span>
+            <div>
+              <p class="chat-row__name">João Pedro</p>
+              <p class="chat-row__preview">Mensagem de voz</p>
+            </div>
+            <div class="chat-row__meta"><span>ontem</span></div>
+          </div>
+          <div class="chat-row">
+            <span class="avatar" aria-hidden="true">TR</span>
+            <div>
+              <p class="chat-row__name">Time de Pesquisa</p>
+              <p class="chat-row__preview">Ata da reunião de quinta</p>
+            </div>
+            <div class="chat-row__meta"><span>terça</span></div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="chat">
+        <header class="chat__head">
+          <span class="avatar" aria-hidden="true">MP</span>
+          <div>
+            <h1 class="chat__title">Equipe Produto</h1>
+            <p class="chat__sub">Marina, Bruno, você</p>
+          </div>
+        </header>
+
+        <div class="messages" id="messages">
+          <span class="day">Hoje</span>
+
+          <div class="row" data-message="m1">
+            <div class="bubble" data-outgoing="false">
+              <p class="bubble__sender">Marina Duarte</p>
+              <div class="voice">
+                <button class="voice__play" type="button" aria-label="Reproduzir mensagem de voz"></button>
+                <span class="voice__wave" data-wave="19"></span>
+                <span class="voice__time">0:19</span>
+                <span class="voice__mic" aria-hidden="true"></span>
+              </div>
+              <span class="inline-slot"></span>
+              <div class="bubble__foot"><span>09:12</span></div>
+            </div>
+          </div>
+
+          <div class="row row--out message-out" data-message="m2">
+            <div class="bubble bubble--out">
+              <div class="voice">
+                <button class="voice__play" type="button" aria-label="Reproduzir mensagem de voz"></button>
+                <span class="voice__wave" data-wave="11"></span>
+                <span class="voice__time">0:11</span>
+                <span class="voice__mic" aria-hidden="true"></span>
+              </div>
+              <span class="inline-slot"></span>
+              <div class="bubble__foot"><span>09:14</span><span class="ticks">✓✓</span></div>
+            </div>
+          </div>
+
+          <div class="row" data-message="m3">
+            <div class="bubble" data-outgoing="false">
+              <p class="bubble__sender">Marina Duarte</p>
+              <div class="voice">
+                <button class="voice__play" type="button" aria-label="Reproduzir mensagem de voz"></button>
+                <span class="voice__wave" data-wave="42"></span>
+                <span class="voice__time">0:42</span>
+                <span class="voice__mic" aria-hidden="true"></span>
+              </div>
+              <span class="inline-slot"></span>
+              <div class="bubble__foot"><span>09:21</span></div>
+            </div>
+          </div>
+
+          <div class="row row--out message-out" data-message="m4">
+            <div class="bubble bubble--out">
+              <div class="voice">
+                <button class="voice__play" type="button" aria-label="Reproduzir mensagem de voz"></button>
+                <span class="voice__wave" data-wave="8"></span>
+                <span class="voice__time">0:08</span>
+                <span class="voice__mic" aria-hidden="true"></span>
+              </div>
+              <span class="inline-slot"></span>
+              <div class="bubble__foot"><span>09:22</span><span class="ticks">✓✓</span></div>
+            </div>
+          </div>
+
+          <div class="row" data-message="m5">
+            <div class="bubble" data-outgoing="false">
+              <p class="bubble__sender">Bruno Lima</p>
+              <div class="voice">
+                <button class="voice__play" type="button" aria-label="Reproduzir mensagem de voz"></button>
+                <span class="voice__wave" data-wave="15"></span>
+                <span class="voice__time">0:15</span>
+                <span class="voice__mic" aria-hidden="true"></span>
+              </div>
+              <span class="inline-slot"></span>
+              <div class="bubble__foot"><span>09:30</span></div>
+            </div>
+          </div>
+
+          <div class="row" data-message="m6">
+            <div class="bubble" data-outgoing="false">
+              <p class="bubble__sender">Marina Duarte</p>
+              <div class="voice">
+                <button class="voice__play" type="button" aria-label="Reproduzir mensagem de voz"></button>
+                <span class="voice__wave" data-wave="6"></span>
+                <span class="voice__time">0:06</span>
+                <span class="voice__mic" aria-hidden="true"></span>
+              </div>
+              <span class="inline-slot"></span>
+              <div class="bubble__foot"><span>09:33</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="composer__box">Digite uma mensagem</div>
+          <span class="composer__round" aria-hidden="true"></span>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="./mock-whatsapp.ts"></script>
+  </body>
+</html>

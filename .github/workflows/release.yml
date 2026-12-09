@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+# The only write permission: creating the GitHub Release.
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate the tag and derive the version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$version" =~ $semver ]]; then
+            echo "::error::Tag '$TAG' is not semver (expected vMAJOR.MINOR.PATCH[-prerelease])"
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == 0.* || "$version" == *-* ]]; then prerelease=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/prepare
+
+      # Only this CI checkout is modified: the manifest version comes from the tag.
+      - name: Set the extension version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: npm pkg set version="$VERSION" --workspace @whatsapp-transcribe/extension
+
+      - name: Build Chrome extension
+        run: npm run build:chrome
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="whatsapp-transcribe-chrome-v${VERSION}.zip"
+          out="$PWD/dist-release"
+          mkdir -p "$out"
+          (cd apps/extension/.output/chrome-mv3 && zip -r -X "$out/$name" .)
+          # manifest.json must be at the zip root and carry the tag's version.
+          unzip -p "$out/$name" manifest.json > /tmp/manifest.json
+          node -e '
+            const m = JSON.parse(require("fs").readFileSync("/tmp/manifest.json", "utf8"));
+            const want = process.env.VERSION.split("-")[0];
+            if (m.version !== want) { console.error(`manifest version ${m.version} != ${want}`); process.exit(1); }
+          '
+          (cd "$out" && sha256sum "$name" > "$name.sha256")
+          ls -l "$out"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          NAME: ${{ steps.package.outputs.name }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" \
+            "dist-release/$NAME" "dist-release/$NAME.sha256" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag \
+            "${flags[@]}"

@@ -1,0 +1,32 @@
+name: Prepare workspace
+description: Node, npm dependencies and the cached WebAssembly engine toolchain.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+
+    # The two small engine artifacts (transcribe*.wasm/.mjs). A hit means the
+    # toolchain below is not needed at all.
+    - name: Cache wasm engine output
+      id: wasm-out
+      uses: actions/cache@v4
+      with:
+        path: packages/engine/native/build/out
+        key: engine-wasm-out-${{ runner.os }}-${{ hashFiles('packages/engine/native/build.sh', 'packages/engine/native/patches/**', 'packages/engine/native/wrapper/**') }}
+
+    # emsdk and the transcribe.cpp checkout. Only restored when the output
+    # above is missing; keyed on the build script, which holds the pins.
+    - name: Cache wasm toolchain
+      if: steps.wasm-out.outputs.cache-hit != 'true'
+      uses: actions/cache@v4
+      with:
+        path: .cache/engine-wasm
+        key: engine-wasm-toolchain-${{ runner.os }}-${{ hashFiles('packages/engine/native/build.sh') }}
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci

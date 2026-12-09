@@ -1,0 +1,11 @@
+{
+  "source": "https://cdn.jsdelivr.net/npm/@handy-computer/models@0.5.0/catalog.json",
+  "upstreamRepository": "https://github.com/cjpais/Handy",
+  "upstreamCommit": null,
+  "npmPackage": "@handy-computer/models",
+  "npmVersion": "0.5.0",
+  "fetchedAt": "2026-12-09T03:39:24.541Z",
+  "schema": 2,
+  "upstreamTranscribeCpp": "0.6.0",
+  "note": "Snapshot of the Handy model catalog fetched from the npm package. Refresh with `npm run update-catalog`; do not edit by hand."
+}

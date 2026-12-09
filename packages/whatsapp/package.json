@@ -1,0 +1,24 @@
+{
+  "name": "@whatsapp-transcribe/whatsapp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "WhatsApp Web integration: find voice notes, read their audio, render inline transcripts",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@whatsapp-transcribe/core": "*"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}
