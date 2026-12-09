@@ -27,8 +27,9 @@ jobs:
             echo "::error::Tag '$TAG' is not semver (expected vMAJOR.MINOR.PATCH[-prerelease])"
             exit 1
           fi
+          # Only a "-suffix" tag (v1.0.0-rc.1) is a prerelease; plain 0.x is a normal release.
           prerelease=false
-          if [[ "$version" == 0.* || "$version" == *-* ]]; then prerelease=true; fi
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
@@ -63,20 +64,27 @@ jobs:
           (cd "$out" && sha256sum "$name" > "$name.sha256")
           ls -l "$out"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "$out/$name.sha256")" >> "$GITHUB_OUTPUT"
 
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-          NAME: ${{ steps.package.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ZIP: ${{ steps.package.outputs.name }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           set -euo pipefail
-          flags=()
-          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          # Fill only these three placeholders in the template; the automatic
+          # changelog is appended by --generate-notes.
+          envsubst '${VERSION} ${ZIP} ${SHA256}' < .github/release-notes.md > /tmp/release-notes.md
+          flags=(--latest)
+          if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease); fi
           gh release create "$TAG" \
-            "dist-release/$NAME" "dist-release/$NAME.sha256" \
+            "dist-release/$ZIP" "dist-release/$ZIP.sha256" \
             --title "$TAG" \
+            --notes-file /tmp/release-notes.md \
             --generate-notes \
             --verify-tag \
             "${flags[@]}"

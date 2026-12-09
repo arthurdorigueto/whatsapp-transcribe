@@ -15,6 +15,12 @@ the model you choose.
 > **Status:** early (`0.x`). Chrome (and other Chromium browsers) first; Firefox is being finished.
 > The extension UI is in Brazilian Portuguese.
 
+## Download
+
+**[Download the latest release](../../releases/latest)**: get `whatsapp-transcribe-chrome-vX.Y.Z.zip` from the *Assets* list, unzip it into a folder you will keep, then in `chrome://extensions` turn on **Developer mode** and use **Load unpacked**. Step by step in [Install](#install-from-a-release). Requires Chrome 116 or newer.
+
+*Português:* [baixe a versão mais recente](../../releases/latest) e siga o passo a passo em [Como instalar](#português-resumo) ou no [INSTALL.md](INSTALL.md).
+
 ## How it works
 
 1. A content script finds the voice messages in WhatsApp Web and adds the inline button and transcript.
