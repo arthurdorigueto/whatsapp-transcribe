@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Speech bubble with three text lines. Accent: teal #0f9d8a (not WhatsApp green). -->
+  <path fill="#0f9d8a" d="M28 12h72a16 16 0 0 1 16 16v52a16 16 0 0 1-16 16H64L38 118a3 3 0 0 1-5-2.3V96h-5A16 16 0 0 1 12 80V28a16 16 0 0 1 16-16z"/>
+  <g fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round">
+    <path d="M34 38h60"/>
+    <path d="M34 54h60"/>
+    <path d="M34 70h36"/>
+  </g>
+</svg>

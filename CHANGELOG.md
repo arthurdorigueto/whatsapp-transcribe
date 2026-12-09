@@ -7,6 +7,11 @@ versions may still change behaviour).
 
 ## [Unreleased]
 
+### Added
+
+- **Extension icon** (a speech bubble with text lines) in the browser toolbar, the
+  extensions page and the popup tab, for Chrome and Firefox.
+
 ### Changed
 
 - **"Todas as conversas" is on by default.** A new install reads the chat list
