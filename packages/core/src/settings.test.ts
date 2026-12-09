@@ -18,7 +18,7 @@ describe('settings defaults', () => {
     expect(isAutoTranscribe(settings.autoTranscribe)).toBe(true);
     expect(settings.autoTranscribeWindowHours).toBe(DEFAULT_AUTO_TRANSCRIBE_WINDOW_HOURS);
     expect(DEFAULT_AUTO_TRANSCRIBE_WINDOW_HOURS).toBe(24);
-    expect(settings.autoTranscribeAllChats).toBe(false);
+    expect(settings.autoTranscribeAllChats).toBe(true);
     expect(settings.transcriptsOrder).toBe('newest');
     expect(settings.transcriptsGroupBy).toBe('chat');
     expect(SETTINGS_KEY).toBe('wts:settings');
@@ -83,9 +83,15 @@ describe('stored values', () => {
     expect(settings.transcriptsGroupBy).toBe('chat');
   });
 
-  it('only treats an explicit true as all conversations', () => {
-    expect(withDefaultSettings({ autoTranscribeAllChats: 'yes' as never }).autoTranscribeAllChats).toBe(false);
+  it('turns all conversations on by default but keeps a stored choice as stored', () => {
+    expect(withDefaultSettings({}).autoTranscribeAllChats).toBe(true);
+    expect(withDefaultSettings(null).autoTranscribeAllChats).toBe(true);
+    expect(withDefaultSettings({ autoTranscribeAllChats: false }).autoTranscribeAllChats).toBe(false);
     expect(withDefaultSettings({ autoTranscribeAllChats: true }).autoTranscribeAllChats).toBe(true);
+    // Settings saved by an older build, without the field, get the new default.
+    expect(withDefaultSettings({ autoTranscribe: 'manual', keepHistory: false }).autoTranscribeAllChats).toBe(true);
+    // Junk is not a stored choice.
+    expect(withDefaultSettings({ autoTranscribeAllChats: 'no' as never }).autoTranscribeAllChats).toBe(true);
   });
 
   it('keeps valid stored values and ignores unknown keys', () => {

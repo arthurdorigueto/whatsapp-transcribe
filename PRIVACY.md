@@ -32,6 +32,15 @@ All of it in the browser's extension storage (`storage.local`), on your machine:
 
 Removing the extension deletes all of it.
 
+## All conversations (on by default)
+
+The setting "Todas as conversas" is on by default. The extension then reads the
+chat list of WhatsApp Web and fetches the voice messages of every chat inside the
+time window, in the background, one at a time. Everything stays on your machine
+(nothing is sent anywhere), but WhatsApp's servers see many more media downloads
+than usual, which WhatsApp may consider unusual use of its service. Turn the
+setting off in the popup to process only the open conversation.
+
 ## Permissions
 
 | Permission | Used for |

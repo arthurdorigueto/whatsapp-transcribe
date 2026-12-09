@@ -85,7 +85,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sourceLanguage: 'auto',
   autoTranscribe: 'auto',
   autoTranscribeWindowHours: DEFAULT_AUTO_TRANSCRIBE_WINDOW_HOURS,
-  autoTranscribeAllChats: false,
+  autoTranscribeAllChats: true,
   exportFormat: 'txt',
   keepHistory: true,
   transcriptsOrder: 'newest',
@@ -139,7 +139,11 @@ export function withDefaultSettings(partial: Partial<Settings> | null | undefine
         : DEFAULT_SETTINGS.sourceLanguage,
     autoTranscribe: normalizeAutoTranscribe(raw.autoTranscribe),
     autoTranscribeWindowHours: normalizeWindowHours(raw.autoTranscribeWindowHours),
-    autoTranscribeAllChats: raw.autoTranscribeAllChats === true,
+    // A stored true/false stays as stored; only a missing (or invalid) value takes the default.
+    autoTranscribeAllChats:
+      typeof raw.autoTranscribeAllChats === 'boolean'
+        ? raw.autoTranscribeAllChats
+        : DEFAULT_SETTINGS.autoTranscribeAllChats,
     exportFormat: typeof raw.exportFormat === 'string' ? (raw.exportFormat as ExportFormat) : DEFAULT_SETTINGS.exportFormat,
     keepHistory: raw.keepHistory !== false,
     transcriptsOrder: normalizeOrder(raw.transcriptsOrder),

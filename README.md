@@ -85,6 +85,7 @@ Models are GGUF files published by the `handy-computer` organisation on [Hugging
 ## Limitations (please read)
 
 - **WhatsApp Web internals are unofficial.** The extension reads the page's data structures, which WhatsApp can change at any time; it may break without notice. Using extensions with WhatsApp is not endorsed by WhatsApp and could, in principle, put an account at risk. Use it at your own risk.
+- **"Todas as conversas" is on by default.** The extension reads WhatsApp Web's chat list and downloads the voice notes of all chats (inside the time window) in the background, which is a lot of media traffic through WhatsApp Web that WhatsApp may find unusual. Turn it off in the popup (Configurações) to process only the open conversation.
 - Only tested on macOS with Apple Silicon and Chrome. Windows and Linux should work but are untested.
 - Large models can be slow or fail to load in a browser; the recommended model is a good default.
 - This project is not affiliated with WhatsApp, Meta, Handy or Hugging Face.
@@ -104,7 +105,7 @@ Models are GGUF files published by the `handy-computer` organisation on [Hugging
 
 **Para compilar:** `npm ci && npm run build:chrome` (a primeira vez compila o motor WebAssembly e baixa ~2,2 GB de ferramentas). Guia completo em [INSTALL.md](INSTALL.md).
 
-**Avisos honestos:** o WhatsApp Web não tem API oficial para isso; a extensão lê estruturas internas da página que podem mudar a qualquer momento e o uso não é endossado pelo WhatsApp, então há algum risco para a conta. Foi testada apenas no macOS com Apple Silicon e Chrome. Firefox ainda está sendo finalizado.
+**Avisos honestos:** o WhatsApp Web não tem API oficial para isso; a extensão lê estruturas internas da página que podem mudar a qualquer momento e o uso não é endossado pelo WhatsApp, então há algum risco para a conta. A opção **Todas as conversas** vem ligada: a extensão lê a lista de conversas e baixa, em segundo plano, os áudios de todas elas dentro da janela de tempo, o que gera muito tráfego de mídia que o WhatsApp pode considerar incomum; desligue no popup se preferir só a conversa aberta. Foi testada apenas no macOS com Apple Silicon e Chrome. O Firefox é experimental (extensão temporária).
 
 ## License and credits
 

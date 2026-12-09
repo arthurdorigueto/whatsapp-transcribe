@@ -106,8 +106,8 @@ export function createSettingsView(ctx: ViewContext): View {
         'No modo automático, entram só as mensagens de voz enviadas nas últimas horas indicadas. Uma mensagem nova entra na frente da fila.',
       ),
       toggleRow(
-        'Todas as conversas (em segundo plano)',
-        'Desligado (padrão): só a conversa aberta entra na fila. Ligado: a extensão lê a lista de conversas do WhatsApp Web (sem abrir nenhuma) e baixa, em segundo plano, as mensagens de voz de todas as conversas dentro da janela de tempo, uma a uma e com pausas. Atenção: isso baixa muitos áudios pelo WhatsApp Web e pode parecer incomum para o WhatsApp.',
+        'Todas as conversas',
+        'Desligado: só a conversa aberta entra na fila. Ligado: a extensão lê a lista de conversas do WhatsApp Web e baixa os áudios em segundo plano.',
         allChatsToggle,
       ),
     ),

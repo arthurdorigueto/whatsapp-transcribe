@@ -226,16 +226,19 @@ content script (`apps/extension/lib/auto-transcribe`):
   note stays listed as given up). Automatic scans skip failed notes; the retry
   schedule or a click on "Transcrever" brings them back, and a success clears
   the failure. The popup queue card lists them with the reason.
-- `autoTranscribeAllChats` (default off): off, only the open conversation is
-  processed and other pending entries are dropped on a chat switch; on, entries of
-  conversations already visited keep running. The adapter has no chat-list API,
-  so discovery still happens only in conversations the user opens.
+- `autoTranscribeAllChats` (default **on**; a stored true/false is kept as
+  stored, only a missing value takes the default): off, only the open
+  conversation is processed and other pending entries are dropped on a chat
+  switch; on, the adapter lists the chats and scans each chat's local message
+  database inside the time window (without opening them), and entries of other
+  conversations keep running in the background.
 - Queue state is shown only in the popup; nothing besides
   the per-audio button/transcript is injected into WhatsApp.
 
 The popup offers only Manual and Automático (default Automático),
-the "Todas as conversas" switch (off by default, with the warning that it
-downloads many audios through WhatsApp Web) and the queue card (state, pause,
+the "Todas as conversas" switch (on by default; the popup only has a one-line
+helper, the warning that it downloads many audios through WhatsApp Web lives in
+the README and PRIVACY.md) and the queue card (state, pause,
 resume, clear, `blocked`). `window`/`visible` stored by an
 intermediate build are read as `auto` (`normalizeAutoTranscribe`); nothing
 writes them any more.

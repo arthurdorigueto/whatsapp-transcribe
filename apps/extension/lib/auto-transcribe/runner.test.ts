@@ -460,7 +460,7 @@ describe('queue runner', () => {
   it('works only on the open chat unless all conversations is on', async () => {
     let open: string | null = 'chat-1';
     const messages = [ref('a', NOW - HOUR)];
-    const harness = setup({ messages, extra: { currentChat: () => open } });
+    const harness = setup({ messages, settings: { autoTranscribeAllChats: false }, extra: { currentChat: () => open } });
     await harness.channel.setPaused(true);
     await harness.runner.start();
     await harness.runner.chatChanged('chat-1');

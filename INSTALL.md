@@ -135,6 +135,10 @@ Ajustes úteis na aba **Configurações**:
 - **Idioma** — deixe em *Detectar automaticamente* ou fixe *Português* para ganhar precisão;
 - **Transcrever automaticamente** — ligado por padrão; ligado, as mensagens de voz da
   conversa aberta são transcritas ao aparecer;
+- **Todas as conversas** — ligado por padrão: a extensão lê a lista de conversas do WhatsApp Web
+  e baixa os áudios de todas elas (dentro da janela de tempo) em segundo plano, não só os da
+  conversa aberta. Isso baixa muitos áudios pelo WhatsApp Web e pode parecer incomum para o
+  WhatsApp; desligue se preferir só a conversa aberta;
 - **Manter histórico** — guarda a transcrição mesmo depois de fechar a aba do WhatsApp.
 
 ## 6. Exportar

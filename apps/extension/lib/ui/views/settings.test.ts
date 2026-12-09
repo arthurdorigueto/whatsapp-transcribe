@@ -67,12 +67,33 @@ describe('settings view', () => {
   });
 
   it('persists the all-chats switch', () => {
-    const { view, updateSettings } = mount({ autoTranscribe: 'auto' });
+    const { view, updateSettings } = mount({ autoTranscribe: 'auto', autoTranscribeAllChats: false });
     const toggle = view.el.querySelectorAll<HTMLInputElement>('.switch__input')[0];
     if (toggle === undefined) throw new Error('all-chats switch missing');
+    expect(toggle.checked).toBe(false);
     toggle.checked = true;
     toggle.dispatchEvent(new Event('change'));
     expect(updateSettings).toHaveBeenCalledWith({ autoTranscribeAllChats: true });
+  });
+
+  it('shows all conversations switched on by default', () => {
+    const { view } = mount({ autoTranscribe: 'auto' });
+    const toggle = view.el.querySelectorAll<HTMLInputElement>('.switch__input')[0];
+    expect(toggle?.checked).toBe(true);
+  });
+
+  it('words the all-chats setting exactly, with no default wording and no warning in the popup', () => {
+    const { view } = mount({ autoTranscribe: 'auto' });
+    const row = view.el.querySelector('.switch-row');
+    expect(row?.querySelector('.switch-row__label')?.textContent).toBe('Todas as conversas');
+    expect(row?.querySelector('.switch-row__hint')?.textContent).toBe(
+      'Desligado: só a conversa aberta entra na fila. Ligado: a extensão lê a lista de conversas do WhatsApp Web e baixa os áudios em segundo plano.',
+    );
+    const text = row?.textContent ?? '';
+    expect(text).not.toMatch(/padr[ãa]o/i);
+    expect(text).not.toMatch(/incomum|incomuns|Atenção/i);
+    expect(row?.querySelector('.switch-row__label')?.textContent).not.toMatch(/segundo plano/i);
+    expect(view.el.textContent).not.toMatch(/incomum|incomuns/i);
   });
 
   it('persists the window in hours', () => {

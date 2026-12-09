@@ -5,6 +5,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 uses [Semantic Versioning](https://semver.org/) (while it is `0.x`, minor
 versions may still change behaviour).
 
+## [Unreleased]
+
+### Changed
+
+- **"Todas as conversas" is on by default.** A new install reads the chat list
+  and transcribes the voice notes of all chats inside the time window; a choice
+  you already saved (on or off) is kept. The README and PRIVACY.md explain the
+  extra traffic through WhatsApp Web, and the switch can be turned off in the
+  popup.
+- The popup wording of that setting is shorter: the label is "Todas as
+  conversas" with a one-line helper, and the long warning is no longer shown
+  there.
+
 ## [0.1.2] - 2026-12-09
 
 ### Added
