@@ -104,6 +104,21 @@ describe('copy all from the transcripts view', () => {
     expect(buttonByText(toolbar, 'Copiar tudo').disabled).toBe(true);
   });
 
+  it('places the dump card after the transcript list, collapsed', () => {
+    const ctx = { actions: actions(), overlay: document.body };
+    for (const transcripts of [[record('1', 'chat-2', 'Almoço no domingo.')], []]) {
+      const view = createTranscriptsView(ctx);
+      view.update({ ...createInitialState(), connection: 'ready', transcripts });
+      const children = [...view.el.children];
+      const list = children.findIndex((child) => child.classList.contains('chat-groups'));
+      const card = children.findIndex((child) => child.classList.contains('card--dump'));
+      expect(list).toBeGreaterThanOrEqual(0);
+      expect(card).toBe(children.length - 1);
+      expect(card).toBeGreaterThan(list);
+      expect((children[card] as HTMLDetailsElement).open).toBe(false);
+    }
+  });
+
   it('offers copy all for a finished chat dump', () => {
     const ctx = { actions: actions(), overlay: document.body };
     const view = createTranscriptsView(ctx);

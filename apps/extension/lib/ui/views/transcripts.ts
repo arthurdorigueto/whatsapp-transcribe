@@ -217,7 +217,6 @@ export function createTranscriptsView(ctx: ViewContext): View {
     { class: 'view view--transcripts' },
     historyWarning,
     transcriptsErrorHost,
-    dumpCard,
     h(
       'div',
       { class: 'toolbar-block' },
@@ -239,6 +238,8 @@ export function createTranscriptsView(ctx: ViewContext): View {
       ),
     ),
     groupsHost,
+    // Last block: the list of finished transcriptions comes first.
+    dumpCard,
   );
 
   function renderError(host: HTMLElement, scope: string, current: AppState): void {
