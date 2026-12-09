@@ -1,6 +1,6 @@
 import { defineConfig } from 'wxt';
 import { EXTENSION_KEY } from './lib/manifest-key';
-import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from './lib/product';
+import { PRODUCT_DESCRIPTION, PRODUCT_NAME, PRODUCT_SHORT_NAME } from './lib/product';
 import { pipelineManifest } from './lib/pipeline/manifest';
 import { uiManifest } from './lib/ui/manifest';
 
@@ -23,6 +23,7 @@ export default defineConfig({
   manifestVersion: 3,
   manifest: ({ browser }) => ({
     name: PRODUCT_NAME,
+    short_name: PRODUCT_SHORT_NAME,
     description: PRODUCT_DESCRIPTION,
     ...pipelineManifest(browser),
     ...uiManifest(),

@@ -47,16 +47,16 @@ const THEME_GLYPHS = { auto: '◐', light: '☀', dark: '☾' } as const;
 const THEME_NAMES = { auto: 'automático', light: 'claro', dark: 'escuro' } as const;
 
 /**
- * Names the theme currently in use, never the one a click would switch to, so
- * "Tema atual: claro" cannot be read as "switch to light". The popup has no
- * room for the words "Tema atual", so it leads with a glyph.
+ * The button is icon-only (the header has no room for words). It shows the
+ * theme currently in use, never the one a click would switch to; the words live
+ * in `themeButtonTitle`, used as the tooltip and the accessible name.
  */
 export function themeButtonLabel(preference: ThemePreference): string {
-  return `${THEME_GLYPHS[preference]} ${THEME_NAMES[preference]}`;
+  return THEME_GLYPHS[preference];
 }
 
 export function themeButtonTitle(preference: ThemePreference): string {
-  return `Tema atual: ${THEME_NAMES[preference]}. Clique para alternar.`;
+  return `Tema: ${THEME_NAMES[preference]}`;
 }
 
 function safeStorage(): Storage | null {

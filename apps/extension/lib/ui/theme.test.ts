@@ -5,6 +5,7 @@ import {
   nextTheme,
   saveThemePreference,
   themeButtonLabel,
+  themeButtonTitle,
 } from './theme';
 
 function memoryStorage(initial: string | null = null) {
@@ -32,11 +33,13 @@ describe('theme preference', () => {
     expect(nextTheme('dark')).toBe('auto');
   });
 
-  it('keeps the label short enough to fit and names the theme in use', () => {
+  it('is icon-only (no visible word) and names the theme in use in its title', () => {
     for (const preference of ['auto', 'light', 'dark'] as const) {
-      expect(themeButtonLabel(preference).length).toBeLessThanOrEqual(12);
+      expect(themeButtonLabel(preference)).toMatch(/^\S$/u);
     }
-    expect(themeButtonLabel('dark')).toContain('escuro');
+    expect(themeButtonTitle('auto')).toBe('Tema: automático');
+    expect(themeButtonTitle('light')).toBe('Tema: claro');
+    expect(themeButtonTitle('dark')).toBe('Tema: escuro');
   });
 
   it('round-trips through storage and ignores junk', () => {

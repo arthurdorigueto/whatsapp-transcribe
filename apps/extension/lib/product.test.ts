@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import config from '../wxt.config';
-import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from './product';
+import { PRODUCT_DESCRIPTION, PRODUCT_NAME, PRODUCT_SHORT_NAME } from './product';
 import { uiManifest } from './ui/manifest';
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/;
@@ -41,8 +41,14 @@ describe('product name', () => {
   it.each(['chrome', 'firefox'])('names the %s manifest and the toolbar button with it', (browser) => {
     const manifest = manifestFor(browser);
     expect(manifest.name).toBe(PRODUCT_NAME);
+    expect(manifest.short_name).toBe(PRODUCT_SHORT_NAME);
     expect(manifest.description).toBe(PRODUCT_DESCRIPTION);
     expect((uiManifest().action as { default_title: string }).default_title).toBe(PRODUCT_NAME);
+  });
+
+  it('has a short name that is a prefix of the full one', () => {
+    expect(PRODUCT_SHORT_NAME).toBe('Local Transcribe');
+    expect(PRODUCT_NAME.startsWith(PRODUCT_SHORT_NAME)).toBe(true);
   });
 
   it('respects the store limits (name 75, description 132 characters)', () => {

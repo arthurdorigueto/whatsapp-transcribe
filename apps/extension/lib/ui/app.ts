@@ -21,7 +21,7 @@ import {
   type UiHandshake,
 } from '@whatsapp-transcribe/core';
 import type { QueueChannel } from '../auto-transcribe/channel';
-import { PRODUCT_NAME } from '../product';
+import { PRODUCT_NAME, PRODUCT_SHORT_NAME } from '../product';
 import { copyText, downloadFile } from './browser-actions';
 import { confirmDialog } from './components';
 import { connectRuntimeUi, type UiTransport } from './client';
@@ -580,7 +580,7 @@ export function mountApp(root: HTMLElement, options: MountOptions): MountedApp {
   offlineBanner.hidden = true;
 
   const themeButton = h('button', {
-    class: 'button button--quiet button--small',
+    class: 'button button--quiet button--small theme-button',
     type: 'button',
     on: {
       click: () => {
@@ -636,8 +636,7 @@ export function mountApp(root: HTMLElement, options: MountOptions): MountedApp {
     h(
       'div',
       { class: 'brand' },
-      h('h1', { class: 'brand__title', text: PRODUCT_NAME }),
-      h('span', { class: 'brand__tag', text: '100% local' }),
+      h('h1', { class: 'brand__title', text: PRODUCT_SHORT_NAME, title: PRODUCT_NAME }),
     ),
     h('div', { class: 'app__tools' }, themeButton),
     nav,

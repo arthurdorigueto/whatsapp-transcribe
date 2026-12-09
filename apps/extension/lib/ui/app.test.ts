@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountApp, type MountedApp } from './app';
+import { PRODUCT_NAME, PRODUCT_SHORT_NAME } from '../product';
 import { createFakeUi } from './testing/fake-ui';
 
 function confirmDialogButton(label: string): HTMLButtonElement {
@@ -371,5 +372,49 @@ describe('transcripts page controls, end to end through the app', () => {
     ui.disconnect();
     await waitFor(() => document.querySelector('.offline-banner')?.hasAttribute('hidden') === false);
     expect(document.querySelector('.offline-banner')?.textContent).toContain('caiu');
+  });
+});
+
+describe('popup header', () => {
+  let mounted: MountedApp | null = null;
+
+  afterEach(() => {
+    mounted?.dispose();
+    mounted = null;
+    document.body.replaceChildren();
+    window.localStorage.clear();
+  });
+
+  function mountHeader(): HTMLElement {
+    const root = document.createElement('div');
+    document.body.append(root);
+    mounted = mountApp(root, { transport: createFakeUi({ latencyMs: 0, tickMs: 5 }) });
+    const header = document.querySelector<HTMLElement>('.app__header');
+    if (header === null) throw new Error('header not found');
+    return header;
+  }
+
+  it('shows only the short product name, with the full name as its tooltip', () => {
+    const title = mountHeader().querySelector<HTMLElement>('.brand__title');
+    expect(title?.textContent).toBe(PRODUCT_SHORT_NAME);
+    expect(title?.textContent).not.toBe(PRODUCT_NAME);
+    expect(title?.getAttribute('title')).toBe(PRODUCT_NAME);
+  });
+
+  it('has no "100% local" chip, in the header or anywhere else in the popup', () => {
+    const header = mountHeader();
+    expect(header.querySelector('.brand__tag')).toBeNull();
+    expect(header.querySelector('.brand')?.children).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/100\s*%\s*local/i);
+  });
+
+  it('has an icon-only theme button that keeps its accessible name', () => {
+    const button = mountHeader().querySelector<HTMLButtonElement>('.theme-button');
+    expect(button?.textContent).toMatch(/^\S$/u);
+    expect(button?.getAttribute('aria-label')).toMatch(/^Tema: (automático|claro|escuro)$/);
+    expect(button?.title).toBe(button?.getAttribute('aria-label'));
+    button?.click();
+    expect(button?.textContent).toMatch(/^\S$/u);
+    expect(button?.getAttribute('aria-label')).toBe('Tema: claro');
   });
 });
