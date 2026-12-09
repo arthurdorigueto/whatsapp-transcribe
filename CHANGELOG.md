@@ -7,6 +7,12 @@ versions may still change behaviour).
 
 ## [Unreleased]
 
+### Changed
+
+- **Firefox: signed by Mozilla, permanent install from the `.xpi`.** The signed
+  `.xpi` is attached to the release; the `.zip` stays as the unsigned build for
+  `about:debugging`.
+
 ## [0.1.3] - 2026-12-09
 
 ### Added

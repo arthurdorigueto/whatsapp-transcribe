@@ -5,7 +5,7 @@ O áudio nunca é enviado para nenhum servidor: o modelo roda dentro do navegado
 
 Este guia é para quem vai instalar e usar a extensão. O caminho mais simples é baixar a
 extensão pronta de uma release (seção 2); compilar do código-fonte é opcional.
-Para o **Firefox** (experimental, instalação temporária), veja a seção 10.
+Para o **Firefox** (extensão assinada pela Mozilla, instalação permanente), veja a seção 10.
 
 ---
 
@@ -201,19 +201,21 @@ Testado de ponta a ponta, com build real (sem simulações), em macOS Apple Sili
 
 ---
 
-## 10. Firefox (experimental, instalação temporária)
+## 10. Firefox
 
-A release traz também `whatsapp-transcribe-firefox-vX.Y.Z.zip` (e o `.sha256`). Ele **não é
-assinado**, então o Firefox 128 ou mais recente só o mantém até você fechar o navegador. A
-instalação permanente virá da extensão assinada, quando ela for publicada.
+A release traz `whatsapp-transcribe-firefox-vX.Y.Z.xpi` (e o `.sha256`), **assinado pela
+Mozilla**: a instalação é permanente e exige o Firefox 128 ou mais recente.
 
-1. Baixe o zip do Firefox na página de **Releases** (não precisa descompactar).
-2. No Firefox, abra `about:debugging#/runtime/this-firefox`.
-3. Clique em **Carregar extensão temporária...** (*Load Temporary Add-on...*) e escolha o zip
-   (ou o `manifest.json` de uma pasta descompactada).
+1. Baixe o `.xpi` na página de **Releases** (e, se quiser, confira com o `.sha256`).
+2. Abra o arquivo com o Firefox (ou arraste-o para uma janela do Firefox).
+3. Confirme em **Adicionar**.
 4. Abra <https://web.whatsapp.com>, use o botão da extensão na barra para baixar o modelo e
    depois o botão **Transcrever** nas mensagens de voz, como no Chrome.
-5. Ao reiniciar o Firefox, a extensão some: repita os passos 2 e 3.
+
+O `.zip` do Firefox com o mesmo nome é a versão **sem assinatura**, só para quem quer carregar
+de forma temporária: abra `about:debugging#/runtime/this-firefox`, clique em **Carregar
+extensão temporária...** e escolha o zip; ela some ao fechar o Firefox. O
+`whatsapp-transcribe-source-vX.Y.Z.zip` é o código-fonte para os revisores.
 
 Para compilar o Firefox do código-fonte: `npm run build:firefox` (saída em
 `apps/extension/.output/firefox-mv2`) ou, para a compilação limpa descrita para os revisores,

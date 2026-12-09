@@ -12,7 +12,7 @@ the model you choose.
 - **Export.** TXT, Markdown, JSON, SRT and VTT.
 - **Works offline** once the model is downloaded.
 
-> **Status:** early (`0.x`). Chrome (and other Chromium browsers) first. Firefox works as an unsigned, temporary add-on for now (experimental); a signed add-on is planned.
+> **Status:** early (`0.x`). Chrome (and other Chromium browsers) and Firefox are supported; Firefox is signed by Mozilla and installs permanently from the `.xpi`.
 > The extension UI is in Brazilian Portuguese.
 
 ## Download
@@ -40,16 +40,15 @@ The design is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Requirements: Chrome 116 or newer (or another Chromium browser), about 600 MB of disk for the recommended model and about 700 MB of free memory while transcribing. More detail in [INSTALL.md](INSTALL.md) (Portuguese).
 
-### Firefox (experimental, temporary add-on)
+### Firefox
 
-The release also has `whatsapp-transcribe-firefox-vX.Y.Z.zip`. It is not signed yet, so Firefox 128 or newer only keeps it until you close the browser:
+Requires Firefox 128 or newer. The signed add-on is attached to each release:
 
-1. Download the Firefox zip from the [Releases](../../releases) page (no need to unzip it).
-2. Open `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on...**.
-3. Select the zip, open <https://web.whatsapp.com> and use the toolbar button as in Chrome.
-4. After restarting Firefox, repeat steps 2 and 3. A permanent install will come from the signed add-on once it is published.
+1. Download `whatsapp-transcribe-firefox-vX.Y.Z.xpi` from the [Releases](../../releases) page (and, optionally, check it against its `.sha256` file).
+2. Open it with Firefox (or drag it onto a Firefox window) and confirm **Add**. The install is permanent.
+3. Open <https://web.whatsapp.com> and use the toolbar button as in Chrome.
 
-Reviewers: `whatsapp-transcribe-source-vX.Y.Z.zip` and [BUILD.md](BUILD.md) rebuild the Firefox extension from source with `npm run build-for-amo`.
+The `.zip` with the same name is the unsigned build, only for temporary loading through `about:debugging`. `whatsapp-transcribe-source-vX.Y.Z.zip` and [BUILD.md](BUILD.md) are for reviewers: they rebuild the Firefox extension from source with `npm run build-for-amo`.
 
 ## Build from source
 
@@ -101,11 +100,11 @@ Models are GGUF files published by the `handy-computer` organisation on [Hugging
 3. Abra `chrome://extensions`, ligue o **Modo do desenvolvedor**, clique em **Carregar sem compactação** e escolha a pasta descompactada (a que contém o `manifest.json`).
 4. Abra <https://web.whatsapp.com>, baixe um modelo pelo botão da extensão na barra do navegador e use o botão **Transcrever** em qualquer mensagem de voz.
 
-**Firefox (experimental):** baixe `whatsapp-transcribe-firefox-vX.Y.Z.zip` na mesma página, abra `about:debugging#/runtime/this-firefox`, clique em **Carregar extensão temporária...** e escolha o zip. Como ainda não é assinado, ele vale só até fechar o Firefox; a instalação permanente virá da extensão assinada, quando for publicada. Detalhes em [INSTALL.md](INSTALL.md) (seção 10).
+**Firefox:** requer Firefox 128 ou mais recente. Baixe `whatsapp-transcribe-firefox-vX.Y.Z.xpi` na mesma página, abra com o Firefox (ou arraste para uma janela) e confirme em **Adicionar**; a extensão é assinada pela Mozilla e a instalação é permanente. O `.zip` de mesmo nome é a versão sem assinatura, só para `about:debugging`, e o `whatsapp-transcribe-source-vX.Y.Z.zip` é para os revisores. Detalhes em [INSTALL.md](INSTALL.md) (seção 10).
 
 **Para compilar:** `npm ci && npm run build:chrome` (a primeira vez compila o motor WebAssembly e baixa ~2,2 GB de ferramentas). Guia completo em [INSTALL.md](INSTALL.md).
 
-**Avisos honestos:** o WhatsApp Web não tem API oficial para isso; a extensão lê estruturas internas da página que podem mudar a qualquer momento e o uso não é endossado pelo WhatsApp, então há algum risco para a conta. A opção **Todas as conversas** vem ligada: a extensão lê a lista de conversas e baixa, em segundo plano, os áudios de todas elas dentro da janela de tempo, o que gera muito tráfego de mídia que o WhatsApp pode considerar incomum; desligue no popup se preferir só a conversa aberta. Foi testada apenas no macOS com Apple Silicon e Chrome. O Firefox é experimental (extensão temporária).
+**Avisos honestos:** o WhatsApp Web não tem API oficial para isso; a extensão lê estruturas internas da página que podem mudar a qualquer momento e o uso não é endossado pelo WhatsApp, então há algum risco para a conta. A opção **Todas as conversas** vem ligada: a extensão lê a lista de conversas e baixa, em segundo plano, os áudios de todas elas dentro da janela de tempo, o que gera muito tráfego de mídia que o WhatsApp pode considerar incomum; desligue no popup se preferir só a conversa aberta. Foi testada apenas no macOS com Apple Silicon e Chrome. O Firefox ainda não foi testado no WhatsApp Web de verdade.
 
 ## License and credits
 

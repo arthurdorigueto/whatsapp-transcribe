@@ -13,15 +13,14 @@ sha256: `${SHA256}`
 
 Requires Chrome 116 or newer (or another Chromium browser).
 
-## Firefox (experimental)
+## Firefox
 
-Get **`${FIREFOX_ZIP}`** from the *Assets* list below (sha256: `${FIREFOX_SHA256}`). This zip is **not signed**, so it works as a temporary add-on only:
+Once Mozilla has signed it, the signed **`whatsapp-transcribe-firefox-v${VERSION}.xpi`** (with its `.sha256`) is attached to this release; look for it in the *Assets* list below. It is signed by Mozilla, so the install is permanent:
 
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on...** and select the zip (no need to unzip it).
-3. It stays until you close Firefox; repeat the steps next time.
+1. Download the `.xpi` and open it with Firefox (or drag it onto a Firefox window).
+2. Confirm **Add**.
 
-A permanent install will come from the signed add-on once it is published. Requires Firefox 128 or newer. The reviewers' source archive is **`${SOURCE_ZIP}`** (see `BUILD.md` inside it).
+Requires Firefox 128 or newer. The Firefox `.zip` (**`${FIREFOX_ZIP}`**, sha256: `${FIREFOX_SHA256}`) is the unsigned build, only for temporary loading (`about:debugging`). The reviewers' source archive is **`${SOURCE_ZIP}`** (see `BUILD.md` inside it).
 
 ## Good to know
 
@@ -45,15 +44,14 @@ sha256: `${SHA256}`
 
 Requer Chrome 116 ou mais recente (ou outro navegador baseado em Chromium).
 
-## Firefox (experimental)
+## Firefox
 
-Baixe **`${FIREFOX_ZIP}`** na lista *Assets* abaixo (sha256: `${FIREFOX_SHA256}`). Este zip **não é assinado**, então funciona só como extensão temporária:
+Depois que a Mozilla assinar, o **`whatsapp-transcribe-firefox-v${VERSION}.xpi`** assinado (com o `.sha256`) é anexado a esta release; procure-o na lista *Assets* abaixo. Ele é assinado pela Mozilla, então a instalação é permanente:
 
-1. Abra `about:debugging#/runtime/this-firefox`.
-2. Clique em **Carregar extensão temporária...** e escolha o zip (não precisa descompactar).
-3. Ela fica até você fechar o Firefox; repita os passos na próxima vez.
+1. Baixe o `.xpi` e abra com o Firefox (ou arraste para uma janela do Firefox).
+2. Confirme em **Adicionar**.
 
-A instalação permanente virá da extensão assinada, quando ela for publicada. Requer Firefox 128 ou mais recente. O código-fonte para os revisores é **`${SOURCE_ZIP}`** (veja o `BUILD.md` dentro dele).
+Requer Firefox 128 ou mais recente. O `.zip` do Firefox (**`${FIREFOX_ZIP}`**, sha256: `${FIREFOX_SHA256}`) é a versão sem assinatura, só para carregar de forma temporária (`about:debugging`). O código-fonte para os revisores é **`${SOURCE_ZIP}`** (veja o `BUILD.md` dentro dele).
 
 ## Bom saber
 
