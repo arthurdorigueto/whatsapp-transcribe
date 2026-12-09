@@ -119,6 +119,79 @@ describe('copy all from the transcripts view', () => {
     }
   });
 
+  describe('group open state', () => {
+    const three = [
+      record('1', 'chat-1', 'Reunião de planejamento.'),
+      record('2', 'chat-2', 'Almoço no domingo.'),
+    ];
+    const groups = (el: HTMLElement): HTMLDetailsElement[] => [...el.querySelectorAll<HTMLDetailsElement>('.chat-group')];
+    const toggle = (details: HTMLDetailsElement, open: boolean): void => {
+      details.open = open;
+      details.dispatchEvent(new Event('toggle'));
+    };
+    const mount = (transcripts: TranscriptRecord[]) => {
+      const view = createTranscriptsView({ actions: actions(), overlay: document.body });
+      view.update({ ...createInitialState(), connection: 'ready', transcripts });
+      document.body.append(view.el);
+      return view;
+    };
+
+    it('starts with every group collapsed, even a single one', () => {
+      expect(groups(mount(three).el).map((entry) => entry.open)).toEqual([false, false]);
+      expect(groups(mount([three[0] as TranscriptRecord]).el).map((entry) => entry.open)).toEqual([false]);
+    });
+
+    it('keeps a group the user opened across updates and reuses its node', () => {
+      const view = mount(three);
+      const [first, second] = groups(view.el);
+      if (first === undefined || second === undefined) throw new Error('missing groups');
+      toggle(second, true);
+      view.update({ ...createInitialState(), connection: 'ready', transcripts: three, catalogStatus: 'x' });
+      const after = groups(view.el);
+      expect(after[1]).toBe(second);
+      expect(after.map((entry) => entry.open)).toEqual([false, true]);
+    });
+
+    it('does not open a collapsed group when a new transcript arrives', () => {
+      const view = mount(three);
+      view.update({
+        ...createInitialState(),
+        connection: 'ready',
+        transcripts: [...three, record('3', 'chat-1', 'Mais uma nota de voz.')],
+      });
+      expect(groups(view.el).map((entry) => entry.open)).toEqual([false, false]);
+      expect(view.el.textContent).toContain('2 transcrições');
+    });
+
+    it('forgets open groups when the popup opens again', () => {
+      const first = mount(three);
+      const opened = groups(first.el)[0];
+      if (opened === undefined) throw new Error('missing group');
+      toggle(opened, true);
+      first.el.remove();
+      expect(groups(mount(three).el).map((entry) => entry.open)).toEqual([false, false]);
+    });
+
+    it('expands matches while searching and returns to the open set afterwards', () => {
+      const view = mount(three);
+      const search = view.el.querySelector<HTMLInputElement>('input[type="search"]');
+      if (search === null) throw new Error('missing search');
+      const type = (value: string): void => {
+        search.value = value;
+        search.dispatchEvent(new Event('input'));
+      };
+      const before = groups(view.el)[1];
+      if (before === undefined) throw new Error('missing group');
+      toggle(before, true);
+
+      type('planejamento');
+      expect(groups(view.el).map((entry) => entry.open)).toEqual([true]);
+
+      type('');
+      expect(groups(view.el).map((entry) => entry.open)).toEqual([false, true]);
+    });
+  });
+
   it('offers copy all for a finished chat dump', () => {
     const ctx = { actions: actions(), overlay: document.body };
     const view = createTranscriptsView(ctx);

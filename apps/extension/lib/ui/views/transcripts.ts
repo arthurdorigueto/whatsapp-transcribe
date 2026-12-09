@@ -22,6 +22,7 @@ import {
 } from '../format';
 import { badge, copyButton, field, inlineError, progressBar } from '../components';
 import { h, options } from '../dom';
+import { createKeyedList } from '../reconcile';
 import type { AppState } from '../state';
 import type { View, ViewContext } from '../view';
 
@@ -47,8 +48,11 @@ export function createTranscriptsView(ctx: ViewContext): View {
   let dumpMax = String(DEFAULT_MAX_MESSAGES);
   let dumpFormat: ExportFormat = 'txt';
   let groupPoolKey = '';
-  /** Groups the user opened or closed by hand, kept across re-renders. */
-  const toggled = new Map<string, boolean>();
+  /**
+   * Groups the user opened by hand. Memory only: every popup opening starts
+   * with all groups collapsed, and updates never reset or auto-open anything.
+   */
+  const opened = new Set<string>();
 
   const search = h('input', {
     class: 'input input--search',
@@ -128,6 +132,7 @@ export function createTranscriptsView(ctx: ViewContext): View {
   });
 
   const groupsHost = h('div', { class: 'chat-groups' });
+  const groupsList = createKeyedList(groupsHost);
   const historyWarning = h('div', { class: 'banner banner--warning' });
   historyWarning.hidden = true;
 
@@ -362,39 +367,76 @@ export function createTranscriptsView(ctx: ViewContext): View {
     // Until the background answers, an empty list means "not loaded yet", not
     // "no transcripts": showing the empty state would flash on every open.
     if (current.transcripts.length === 0 && current.connection !== 'ready') {
-      groupsHost.replaceChildren();
+      groupsList.sync([]);
       return;
     }
 
     if (current.transcripts.length === 0) {
-      groupsHost.replaceChildren(
-        h(
-          'div',
-          { class: 'empty-state' },
-          h('p', { class: 'empty-state__title', text: 'Nenhuma transcrição ainda.' }),
-          h('p', {
-            class: 'empty-state__text',
-            text: 'Abra uma conversa no WhatsApp Web e toque em transcrever numa mensagem de voz. O texto aparece aqui e fica só no seu computador.',
-          }),
-        ),
-      );
+      groupsList.sync([
+        {
+          key: 'empty',
+          sig: 'empty',
+          build: () =>
+            h(
+              'div',
+              { class: 'empty-state' },
+              h('p', { class: 'empty-state__title', text: 'Nenhuma transcrição ainda.' }),
+              h('p', {
+                class: 'empty-state__text',
+                text: 'Abra uma conversa no WhatsApp Web e toque em transcrever numa mensagem de voz. O texto aparece aqui e fica só no seu computador.',
+              }),
+            ),
+        },
+      ]);
       return;
     }
 
     if (visible.length === 0) {
-      groupsHost.replaceChildren(
-        h('div', { class: 'empty-state', text: 'Nada encontrado com essa busca.' }),
-      );
+      groupsList.sync([
+        {
+          key: 'no-match',
+          sig: 'no-match',
+          build: () => h('div', { class: 'empty-state', text: 'Nada encontrado com essa busca.' }),
+        },
+      ]);
       return;
     }
 
     const newestFirst = current.settings.transcriptsOrder === 'newest';
     const noun = current.settings.transcriptsGroupBy === 'chat' ? 'conversa' : 'pessoa';
 
-    groupsHost.replaceChildren(
-      ...visible.map((group) => {
+    // While searching, matching groups are shown expanded without touching
+    // the user's own open set.
+    const searching = query !== '';
+    groupsList.sync(
+      visible.map((group) => ({
+        key: `group:${group.key}`,
+        sig: JSON.stringify([
+          group.title,
+          group.subtitle,
+          group.chatId,
+          group.lastAt,
+          newestFirst,
+          format,
+          noun,
+          searching,
+          group.records.map((record) => [record.id, record.text, record.sentAt, record.createdAt, senderLabel(record)]),
+        ]),
+        build: () => buildGroup(group, searching, newestFirst, noun),
+      })),
+    );
+  }
+
+  function buildGroup(
+    group: ReturnType<typeof groupsOf>[number],
+    searching: boolean,
+    newestFirst: boolean,
+    noun: string,
+  ): HTMLElement {
+    {
+      {
         const records = group.records;
-        const open = toggled.get(group.key) ?? (query === '' && visible.length <= 3);
+        const open = searching || opened.has(group.key);
         const details = h(
           'details',
           { class: 'chat-group', open },
@@ -403,7 +445,7 @@ export function createTranscriptsView(ctx: ViewContext): View {
             { class: 'chat-group__summary' },
             h('span', { class: 'chat-group__title', text: group.title }),
             group.subtitle === null ? null : badge(group.subtitle, 'muted'),
-            badge(`${records.length} transcri${records.length === 1 ? 'ção' : 'ões'}`, 'muted'),
+            badge(`${records.length} transcriç${records.length === 1 ? 'ão' : 'ões'}`, 'muted'),
             h('span', { class: 'chat-group__date', text: formatDateTime(group.lastAt) }),
           ),
           h(
@@ -431,10 +473,15 @@ export function createTranscriptsView(ctx: ViewContext): View {
           ),
           h('ul', { class: 'transcript-list' }, ...records.map(recordItem)),
         );
-        details.addEventListener('toggle', () => toggled.set(group.key, details.open));
+        details.addEventListener('toggle', () => {
+          // Searching forces groups open: that is not the user's choice.
+          if (searching) return;
+          if (details.open) opened.add(group.key);
+          else opened.delete(group.key);
+        });
         return details;
-      }),
-    );
+      }
+    }
   }
 
   function recordItem(record: TranscriptRecord): HTMLElement {
