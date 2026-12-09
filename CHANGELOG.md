@@ -7,6 +7,8 @@ versions may still change behaviour).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-09
+
 ### Added
 
 - **Extension icon** (a speech bubble with text lines) in the browser toolbar, the
