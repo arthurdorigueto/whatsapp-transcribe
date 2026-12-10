@@ -7,6 +7,69 @@ versions may still change behaviour).
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-09
+
+### Fixed
+
+- **The inline transcript no longer disturbs scrolling.** The "Transcrever"
+  chip and the "Transcrevendo…" status no longer take any space in the bubble:
+  they float in the middle of the bottom line, between the duration and the
+  time, clear of the contact's photo on received notes. The bubble grows once,
+  when the transcript (or an error) appears, so scrolling back to a note,
+  starting a transcription or having the automatic queue pick it up no longer
+  moves what you are reading.
+- **Received voice notes are no longer painted as sent ones.** The direction is
+  now read from the message's delivery status, so received notes get the
+  neutral colours instead of the green "sent" ones.
+- **Less work while scrolling.** Each voice note is handled by a single
+  per-row layer that only touches the rows that changed, and stored
+  transcripts are loaded once instead of per chat.
+- **Scrolling is left to the browser when it can handle it.** If the list uses
+  native scroll anchoring, the extension no longer writes `scrollTop` itself; it
+  only keeps a chat that was pinned to the bottom pinned. Manual correction
+  remains for builds that disable `overflow-anchor`.
+- **No wrong-colour, wrong-side first frame.** Theme (dark mode) and whether the
+  message is incoming or outgoing are read before the box is inserted, so it is
+  never briefly light-on-dark or on the wrong side.
+- **Clicking "Transcrever" right as a chat opens no longer fails.** The request
+  waits for the chat to be identified and then starts, instead of erroring.
+- **No more false errors on the extension's card in `chrome://extensions`.**
+  The speech engine's progress lines (`[transcribe info]`, `[transcribe debug]`)
+  are now logged as debug messages instead of errors; only real engine errors
+  are reported as such. After the extension is reloaded or updated with
+  WhatsApp Web open, the old page script now stops quietly instead of throwing
+  "Extension context invalidated"; reload the WhatsApp tab to use the new
+  version.
+
+### Changed
+
+- The transcript under a voice note no longer shows the detected language,
+  which sat on top of the message time on received notes. The language is
+  still saved with the transcript.
+- Long transcripts now fade at the fifth line with a mask instead of being cut
+  by a coloured overlay, so it looks right in dark mode and over green bubbles.
+- "Copiar" keeps its width when it becomes "Copiado", and the copy is announced
+  to screen readers. Motion is limited to opacity/transform, and reduced-motion
+  preferences are respected.
+- The "marca como ouvida" fallback warning only appears after you click, not
+  permanently under every note.
+
+## [0.1.5] - 2026-12-09
+
+### Fixed
+
+- **Stored transcripts no longer pop in while you scroll.** When WhatsApp mounted
+  a voice note scrolling into view, the transcript was added about 200 ms later
+  and pushed the scroll position. It is now inserted right as the row appears,
+  and the scroll position is kept like a native element would: a chat pinned to
+  the newest message stays pinned when its transcript appears, and a transcript
+  appearing above the viewport while you scroll up no longer moves what you are
+  reading (the shift of the first visible message is measured and undone).
+- **Smoother scrolling while audios are being transcribed.** The page is no
+  longer rescanned for our own inserts or for unrelated additions, unchanged
+  transcripts are not re-applied (no layout reads) on every scan, and style
+  reads per row were removed from the steady state.
+
 ## [0.1.4] - 2026-12-09
 
 ### Fixed

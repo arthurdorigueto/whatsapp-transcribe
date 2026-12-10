@@ -1,6 +1,11 @@
 /**
  * WhatsApp Web adapter.
  *
+ * Rendering model: the adapter owns one `InlineLayer` (see `content/layer.ts`).
+ * It renders from `stateFor(messageId)` synchronously, so a row that mounts
+ * while a transcript is known paints the transcript on the frame it appears,
+ * and WhatsApp's re-renders are recovered from by re-attaching the same host.
+ *
  * Two data paths:
  *  - MAIN-world bridge (primary): WhatsApp's own collections and download
  *    manager through `wa-bridge.content.ts`.
@@ -14,7 +19,6 @@
 
 import type {
   ChatEnumerationOptions,
-  ChatSummary,
   InlineTranscriptState,
   VoiceMessageRef,
   WhatsAppAdapter,
@@ -33,9 +37,9 @@ import {
   selectedChatTitle,
   voiceRefFor,
   visibleMessageIds,
-  type AudioRow,
 } from './content/dom';
-import { InlineUiController } from './content/rows';
+import { InlineLayer } from './content/layer';
+import { HOST_TAG } from './content/note';
 
 const DEFAULT_TIMING = {
   scanDebounceMs: 200,
@@ -120,6 +124,13 @@ function newestFirst(refs: readonly VoiceMessageRef[]): VoiceMessageRef[] {
   });
 }
 
+/** True when `node` is our own inline host, or lives inside one. */
+function insideOurHost(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.nodeName.toLowerCase() === HOST_TAG) return true;
+  return node.closest(HOST_TAG) !== null;
+}
+
 function findScroller(doc: Document): HTMLElement | null {
   const root = messageRoot(doc);
   if (root === null) return null;
@@ -169,56 +180,110 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
 
   let started = false;
   let stopped = false;
-  let observer: MutationObserver | null = null;
-  let scanTimer: ReturnType<typeof setTimeout> | null = null;
+  let structureObserver: MutationObserver | null = null;
+  let themeObserver: MutationObserver | null = null;
   let bridge: PageBridgeClient | null = null;
+  let bridgeAttempt: Promise<void> | null = null;
   let modules: BridgeModules | null = null;
   let fallback = true;
   let bridgeFailed = false;
   let upgradeTimer: ReturnType<typeof setTimeout> | null = null;
 
   let chat: ChatIdentity | null = null;
-  let lastChatKey = '';
+  /**
+   * The chat title exactly as the header rendered it on the last identity
+   * pass. "Is this the same open chat?" is decided on this observed value, not
+   * on `chat.title`: the bridge may resolve a name the header cannot render
+   * (`"Ana ❤️‍🔥"` vs text nodes + an emoji `<img>`), and comparing against the
+   * resolved title re-resolved the chat on every mutation.
+   */
+  let observedTitle: string | null = null;
+  /** `false` between a chat switch and the identity the page reported for it. */
+  let chatResolved = false;
+  let identityGeneration = 0;
   let announcedChatKey = '';
-  let rows: AudioRow[] = [];
-  let refs: VoiceMessageRef[] = [];
-  let scanGeneration = 0;
 
   const transcriptStates = new Map<string, InlineTranscriptState>();
+  /**
+   * Manual requests made while the chat identity is still provisional (`dom:`).
+   * They are held, not failed, and fired once the real chat id is known; a
+   * provisional id would otherwise file the transcript under a chat that does
+   * not exist.
+   */
+  const heldRequests = new Set<string>();
   const audioCache = new Map<string, Blob>();
   const authorizedFallback = new Set<string>();
   const knownRefs = new Map<string, VoiceMessageRef>();
+  /** Notes already offered to `onVoiceMessageVisible`, per chat. */
+  const visibleEmitted = new Set<string>();
 
   if (win === null) throw new AppError('internal', 'WhatsApp adapter requires a window');
   const view: Window = win;
 
-  const ui = new InlineUiController(
+  let cachedScroller: HTMLElement | null = null;
+
+  function scroller(): HTMLElement | null {
+    // findScroller can walk every div of the chat: reuse the last answer while
+    // it is still in the page and still scrolls.
+    if (
+      cachedScroller !== null &&
+      cachedScroller.isConnected &&
+      cachedScroller.scrollHeight > cachedScroller.clientHeight + 20
+    ) {
+      return cachedScroller;
+    }
+    cachedScroller = findScroller(doc);
+    return cachedScroller;
+  }
+
+  /**
+   * The inline layer. It renders from `stateFor`, so a row that mounts while a
+   * transcript is already known paints it immediately; the adapter never has to
+   * push state into a row that does not exist yet.
+   */
+  const layer = new InlineLayer(
     doc,
     {
-      onRequest: (ref, dataId) => {
-        if (fallback) {
-          // Retry after a failed capture, or a request that arrived while the
-          // page modules were still missing: both need the confirmation path.
-          void confirmFallback(ref, dataId);
-          return;
-        }
-        requestTranscription(ref, null);
+      callbacks: {
+        stateFor: (messageId) =>
+          transcriptStates.get(messageId) ?? options.storedTranscript?.(messageId) ?? null,
+        onRequest: (ref) => {
+          // A click in the first tick, before the chat identity has been resolved,
+          // is not a fallback request: it is an ordinary one we must hold.
+          if (!chatResolved) {
+            requestTranscription(ref, null);
+            return;
+          }
+          if (fallback) {
+            // Modules are genuinely missing: this is the capture-after-"listened"
+            // path, so ask for confirmation instead of failing.
+            void confirmFallback(ref, ref.messageId);
+            return;
+          }
+          requestTranscription(ref, null);
+        },
+        onFallbackConfirmed: (ref) => {
+          void confirmFallback(ref, ref.messageId);
+        },
+        onCopy: (text) => {
+          void copyText(doc, text);
+        },
       },
-      onFallbackConfirmed: (ref, dataId) => {
-        void confirmFallback(ref, dataId);
-      },
-      onCopy: (text) => {
-        void copyText(doc, text);
-      },
-      stateFor: (messageId) => transcriptStates.get(messageId) ?? null,
+      scroller,
     },
-    true,
+    // Optimistic: the fallback confirmation is for builds where the page
+    // modules are genuinely missing. Until the first bridge attempt answers, a
+    // click is held (see `requestTranscription`), then either fires or opens
+    // the confirmation, instead of showing "marca como ouvida" to everyone
+    // during the first tick.
+    false,
   );
 
   function setState(messageId: string, state: InlineTranscriptState | null): void {
     if (state === null) transcriptStates.delete(messageId);
     else transcriptStates.set(messageId, state);
-    ui.setStateByMessageId(messageId, state);
+    // Idempotent: a no-op unless this message is mounted and the state changed.
+    layer.applyState(messageId);
   }
 
   function requestTranscription(ref: VoiceMessageRef, captured: Blob | null): void {
@@ -235,6 +300,13 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
       });
       return;
     }
+    // The identity is still provisional (one postMessage round trip behind the
+    // row). Hold the request instead of failing it: the note keeps its
+    // zero-height pending pill and fires when the real chat id arrives.
+    if (!chatResolved) {
+      heldRequests.add(ref.messageId);
+      return;
+    }
     try {
       callback(ref);
     } catch (error) {
@@ -242,6 +314,32 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
         status: 'error',
         message: errorMessage(error, 'Falha ao iniciar a transcrição.'),
       });
+    }
+  }
+
+  /** Fires manual requests that were waiting for the chat identity. */
+  function flushHeldRequests(): void {
+    if (!chatResolved || heldRequests.size === 0) return;
+    const waiting = [...heldRequests];
+    heldRequests.clear();
+    for (const messageId of waiting) {
+      const ref = knownRefs.get(messageId) ?? null;
+      if (ref === null) {
+        // The row unmounted before we learned a real id: nothing to transcribe.
+        transcriptStates.delete(messageId);
+        layer.applyState(messageId);
+        continue;
+      }
+      if (fallback && !authorizedFallback.has(messageId)) {
+        // The page modules turned out to be missing while the click was held.
+        // Show the confirmation now, in the place the user clicked, rather than
+        // firing a capture that cannot work.
+        transcriptStates.delete(messageId);
+        layer.applyState(messageId);
+        layer.openFallbackConfirm(messageId);
+        continue;
+      }
+      requestTranscription(ref, null);
     }
   }
 
@@ -265,104 +363,190 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
     }
   }
 
-  async function resolveChat(): Promise<ChatIdentity | null> {
+  /**
+   * The open conversation, synchronously.
+   *
+   * A new title is adopted at once with a provisional identity so rows can paint
+   * on the frame they mount; `resolveIdentity` refines the chat id through the
+   * page bridge in the background and re-binds the notes.
+   */
+  function currentIdentity(): ChatIdentity | null {
     const title = selectedChatTitle(doc);
     if (title === null) {
-      chat = null;
-      lastChatKey = '';
+      observedTitle = null;
+      if (chat !== null) {
+        chat = null;
+        chatResolved = false;
+        announcedChatKey = '';
+        visibleEmitted.clear();
+        options.onChatChanged?.(null);
+      }
       return null;
     }
-    if (chat !== null && chat.title === title) return chat;
+    // Same open chat: the DOM still says what it said when we resolved it.
+    // The resolved title is announced, never used as the key.
+    if (chat !== null && observedTitle === title) return chat;
 
-    const visibleIds = visibleMessageIds(doc);
-    const key = `${title}\u0000${visibleIds.slice(0, 8).join(',')}`;
-    if (chat !== null && key === lastChatKey) return chat;
-
-    lastChatKey = key;
-    if (bridge !== null && !bridgeFailed) {
-      try {
-        const summary = await bridge.currentChat({ title, visibleIds });
-        chat = { chatId: summary.chatId, title: summary.title ?? title, isGroup: summary.isGroup };
-        return chat;
-      } catch {
-        // The DOM fallback still works for the mounted conversation.
-      }
-    }
+    observedTitle = title;
     chat = degradedChat(title, isGroupChat(doc));
+    chatResolved = false;
+    announcedChatKey = '';
+    visibleEmitted.clear();
+    void resolveIdentity(title);
     return chat;
   }
 
-  function publishRefs(): void {
-    if (refs.length === 0) return;
-    options.onVoiceMessages?.(refs);
+  async function resolveIdentity(title: string): Promise<void> {
+    const generation = ++identityGeneration;
+    // The bridge is created asynchronously; waiting for it here is what keeps a
+    // provisional `dom:` id from being announced as the conversation.
+    if (bridge === null && !bridgeFailed) await prepareBridge();
+    let resolved: ChatIdentity | null = null;
+    if (bridge !== null && !bridgeFailed) {
+      try {
+        const summary = await bridge.currentChat({ title, visibleIds: visibleMessageIds(doc) });
+        resolved = {
+          chatId: summary.chatId,
+          title: summary.title ?? title,
+          isGroup: summary.isGroup,
+        };
+      } catch {
+        // The DOM fallback still works for the mounted conversation.
+        resolved = null;
+      }
+    }
+    if (generation !== identityGeneration || !started || stopped) return;
+    if (chat === null || observedTitle !== title) return;
+
+    if (resolved !== null) chat = resolved;
+    chatResolved = true;
+    // Every mounted ref now carries the wrong chat id: re-bind in place.
+    layer.reconcile(audioRows(doc), chat);
+    publish();
+    flushHeldRequests();
   }
 
-  async function scan(): Promise<void> {
+  /** The resolved identity, waiting for the bridge when it has not answered yet. */
+  async function ensureIdentity(): Promise<ChatIdentity | null> {
+    const identity = currentIdentity();
+    if (identity === null || chatResolved) return identity;
+    if (observedTitle !== null) await resolveIdentity(observedTitle);
+    return chat;
+  }
+
+  /**
+   * Announces the chat and its notes. Withheld until the identity is resolved:
+   * the content script keys stored transcripts by chat id, and a provisional
+   * `dom:` id would file everything under the wrong conversation.
+   */
+  /**
+   * The refs the adapter is willing to hand out. Rendering never waits for the
+   * identity (a provisional chat id is enough to paint a note), but the public
+   * surface does: a ref carrying `dom:...` would file a transcript under a chat
+   * that does not exist. Resolution is one postMessage round trip.
+   */
+  function publishedRefs(): VoiceMessageRef[] {
+    return chatResolved ? layer.refs() : [];
+  }
+
+  function publish(): void {
     if (!started || stopped) return;
-    const generation = ++scanGeneration;
-    const root = messageRoot(doc);
-    if (root === null) {
-      if (chat !== null) {
-        chat = null;
-        lastChatKey = '';
-        announcedChatKey = '';
-        options.onChatChanged?.(null);
-      }
-      ui.sync(
-        { chatId: 'none', title: null, isGroup: false },
-        [],
-      );
-      refs = [];
-      rows = [];
-      return;
-    }
+    const active = chat;
+    if (active === null || !chatResolved) return;
 
-    const resolved = await resolveChat();
-    if (resolved === null || generation !== scanGeneration) return;
-
-    const nextRows = audioRows(doc);
-    const previousIds = new Set(refs.map((ref) => ref.messageId));
-    rows = nextRows;
-    refs = ui.sync(resolved, nextRows);
-
+    const refs = layer.refs();
     for (const ref of refs) knownRefs.set(ref.messageId, ref);
-    const chatSummary: ChatSummary = {
-      chatId: resolved.chatId,
-      title: resolved.title,
-      isGroup: resolved.isGroup,
-    };
-    const chatKey = `${resolved.chatId}\u0000${resolved.title ?? ''}`;
+
+    const chatKey = `${active.chatId}\u0000${active.title ?? ''}`;
     if (chatKey !== announcedChatKey) {
       announcedChatKey = chatKey;
-      options.onChatChanged?.(chatSummary);
+      options.onChatChanged?.({
+        chatId: active.chatId,
+        title: active.title,
+        isGroup: active.isGroup,
+      });
     }
-    publishRefs();
+    if (refs.length > 0) options.onVoiceMessages?.(refs);
     for (const ref of refs) {
-      if (!previousIds.has(ref.messageId)) options.onVoiceMessageVisible?.(ref);
+      const key = `${ref.chatId}\u0000${ref.messageId}`;
+      if (visibleEmitted.has(key)) continue;
+      visibleEmitted.add(key);
+      options.onVoiceMessageVisible?.(ref);
     }
   }
 
-  function scheduleScan(): void {
-    if (scanTimer !== null) clearTimeout(scanTimer);
-    scanTimer = setTimeout(() => {
-      scanTimer = null;
-      void scan();
-    }, timing.scanDebounceMs);
-  }
-
-  function onMutations(mutations: readonly MutationRecord[]): void {
-    const root = messageRoot(doc);
-    if (root === null) {
-      scheduleScan();
+  /** Full pass over the document: used on start, chat switch and root changes. */
+  function refreshAll(): void {
+    if (!started || stopped) return;
+    const identity = currentIdentity();
+    if (identity === null) {
+      layer.clear();
       return;
     }
+    layer.reconcile(audioRows(doc), identity);
+    publish();
+  }
+
+  /**
+   * Incremental pass: WhatsApp tells us which rows appeared, were removed or
+   * changed id. No document sweep, no debounce, no `getComputedStyle` walk.
+   */
+  function onMutations(mutations: readonly MutationRecord[]): void {
+    if (!started || stopped) return;
+    const identity = currentIdentity();
+    if (identity === null) {
+      if (layer.refs().length > 0) layer.clear();
+      return;
+    }
+
+    const touched = new Set<HTMLElement>();
+    let removed = false;
+    let sweep = false;
     for (const mutation of mutations) {
-      const target = mutation.target;
-      if (target === root || root.contains(target)) {
-        scheduleScan();
-        return;
+      if (mutation.type === 'attributes') {
+        const target = mutation.target;
+        if (target instanceof HTMLElement && !insideOurHost(target)) touched.add(target);
+        continue;
+      }
+      for (const node of mutation.addedNodes) {
+        if (!(node instanceof Element) || insideOurHost(node)) continue;
+        // A row, or something inside one, was added: hand just that row to the
+        // layer. `closest` includes the node itself, so a mounted
+        // `div[role="row"]` lands here too.
+        const row = node.closest<HTMLElement>('[role="row"]');
+        if (row !== null) {
+          touched.add(row);
+          continue;
+        }
+        const candidates = node.querySelectorAll('[data-id]');
+        if (candidates.length === 1) {
+          // Real WhatsApp puts `data-id` on a descendant of the row, so a row
+          // mounted together with its subtree arrives as an element that only
+          // *contains* the hash. One candidate belonging to a `role="row"`
+          // inside this subtree is exactly one row; more than one is a block.
+          const single = candidates[0]?.closest<HTMLElement>('[role="row"]') ?? null;
+          if (single !== null && node.contains(single)) {
+            touched.add(single);
+            continue;
+          }
+        }
+        if (candidates.length > 0) {
+          // A whole container appeared: the message root, or a virtualised block.
+          sweep = true;
+        }
+      }
+      for (const node of mutation.removedNodes) {
+        if (!(node instanceof Element) || insideOurHost(node)) continue;
+        if (node.closest('[data-id]') !== null || node.querySelector('[data-id]') !== null) {
+          removed = true;
+        }
       }
     }
+
+    for (const element of touched) layer.touch(element, identity);
+    if (removed) layer.prune();
+    if (sweep) layer.reconcile(audioRows(doc), identity);
+    publish();
   }
 
   function scheduleUpgrade(attempt = 0): void {
@@ -378,8 +562,8 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
             modules = resolved;
             fallback = false;
             bridgeFailed = false;
-            ui.setFallback(false);
-            void scan();
+            layer.setFallback(false);
+            if (observedTitle !== null) void resolveIdentity(observedTitle);
             return;
           }
           if (attempt < 15) scheduleUpgrade(attempt + 1);
@@ -390,23 +574,27 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
     }, 2_000);
   }
 
-  async function initialize(): Promise<void> {
+  /** Creates the page bridge once; every caller shares the same attempt. */
+  function prepareBridge(): Promise<void> {
+    bridgeAttempt ??= initializeBridge();
+    return bridgeAttempt;
+  }
+
+  async function initializeBridge(): Promise<void> {
     try {
       bridge = createPageBridgeClient(view, timing.bridgeRequestTimeoutMs);
       modules = await bridge.ready(Math.min(timing.bridgeRequestTimeoutMs, 1_200));
       fallback = !(modules.collections && modules.findLocal);
-      ui.setFallback(fallback);
+      layer.setFallback(fallback);
       bridgeFailed = false;
       if (fallback) scheduleUpgrade();
     } catch {
       bridgeFailed = true;
       modules = null;
       fallback = true;
-      ui.setFallback(true);
+      layer.setFallback(true);
       scheduleUpgrade();
     }
-    if (!started || stopped) return;
-    await scan();
   }
 
   async function moduleEnumeration(
@@ -531,33 +719,50 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
       started = true;
       stopped = false;
 
-      observer = new MutationObserver((mutations) => onMutations(mutations));
-      observer.observe(doc.body, { childList: true, subtree: true, attributes: false });
+      structureObserver = new MutationObserver((mutations) => onMutations(mutations));
+      structureObserver.observe(doc.body, {
+        childList: true,
+        subtree: true,
+        // React reuses row nodes and swaps their `data-id`; anything else we
+        // write (theme, direction) is filtered out.
+        attributes: true,
+        attributeFilter: ['data-id'],
+      });
+      // Dark mode is the `dark` class on `body` (some builds also flip it on
+      // `html`). A class observer, not polling: theme changes are rare and must
+      // reach the notes without a `getComputedStyle` on the hot path.
+      themeObserver = new MutationObserver(() => layer.syncTheme());
+      themeObserver.observe(doc.body, { attributes: true, attributeFilter: ['class'] });
+      themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class'] });
 
-      setTimeout(() => {
-        if (started) scheduleScan();
-      }, 0);
-      void initialize();
+      // First paint now: rows already mounted get their stored transcript in
+      // the same task that started us, before the next frame.
+      refreshAll();
+      void prepareBridge();
     },
 
     stop() {
       started = false;
       stopped = true;
-      if (scanTimer !== null) clearTimeout(scanTimer);
-      scanTimer = null;
       if (upgradeTimer !== null) clearTimeout(upgradeTimer);
       upgradeTimer = null;
-      observer?.disconnect();
-      observer = null;
+      structureObserver?.disconnect();
+      structureObserver = null;
+      themeObserver?.disconnect();
+      themeObserver = null;
       bridge?.dispose();
       bridge = null;
+      bridgeAttempt = null;
       bridgeFailed = false;
-      ui.destroy();
-      rows = [];
-      refs = [];
+      layer.destroy();
       chat = null;
-      lastChatKey = '';
-      scanGeneration += 1;
+      observedTitle = null;
+      chatResolved = false;
+      announcedChatKey = '';
+      visibleEmitted.clear();
+      knownRefs.clear();
+      heldRequests.clear();
+      identityGeneration += 1;
     },
 
     currentChat() {
@@ -567,11 +772,11 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
     },
 
     listVoiceMessages() {
-      return refs;
+      return publishedRefs();
     },
 
     async enumerateVoiceMessages(enumerationOptions = {}) {
-      const resolved = await resolveChat();
+      const resolved = await ensureIdentity();
       if (resolved === null) {
         throw new AppError('invalid_request', 'No WhatsApp chat is open');
       }
@@ -698,8 +903,8 @@ export function createWhatsAppAdapter(options: WhatsAppAdapterOptions = {}): Wha
       if (known !== undefined && known.chatId === chatId) return known;
       if (chat !== null && chat.chatId !== chatId) return null;
       if (rowForDataId(doc, messageId) === null || chat === null) return null;
-      for (const audioRow of rows) {
-        if (audioRow.dataId === messageId) return voiceRefFor(audioRow, chat);
+      for (const ref of publishedRefs()) {
+        if (ref.messageId === messageId) return ref;
       }
       return null;
     },

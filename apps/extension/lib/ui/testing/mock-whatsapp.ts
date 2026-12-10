@@ -1,15 +1,18 @@
 /**
  * Mock WhatsApp Web page for screenshots of the inline transcript.
  *
- * Mounts the real `InlineTranscriptUi` inside invented bubbles so the palette,
- * collapse and pending/error states can be judged in context. Synthetic data
- * only; nothing here talks to WhatsApp or to the extension.
+ * Mounts the real `InlineNote` inside invented bubbles so the palette, collapse
+ * and pending/error states can be judged in context. Synthetic data only;
+ * nothing here talks to WhatsApp or to the extension.
  */
 
-import { InlineTranscriptUi, type InlineUiTheme } from '../../../../../packages/whatsapp/src/content/ui';
+import {
+  InlineNote,
+  type InlineNoteTheme,
+} from '../../../../../packages/whatsapp/src/content/note';
 
 const params = new URLSearchParams(window.location.search);
-const theme: InlineUiTheme = params.get('theme') === 'dark' ? 'dark' : 'light';
+const theme: InlineNoteTheme = params.get('theme') === 'dark' ? 'dark' : 'light';
 document.documentElement.dataset.theme = theme;
 
 const WAVE = [0.35, 0.6, 0.45, 0.8, 0.55, 0.9, 0.4, 0.7, 0.5, 0.85, 0.65, 0.3, 0.75, 0.5, 0.6, 0.4, 0.8, 0.55, 0.7];
@@ -34,10 +37,10 @@ const LONG_TEXT = [
 
 interface Slot {
   readonly message: string;
-  readonly state: Parameters<InlineTranscriptUi['setState']>[0];
+  readonly state: Parameters<InlineNote['render']>[0];
 }
 
-function done(text: string): Extract<NonNullable<Parameters<InlineTranscriptUi['setState']>[0]>, { status: 'done' }> {
+function done(text: string): Extract<NonNullable<Parameters<InlineNote['render']>[0]>, { status: 'done' }> {
   return { status: 'done', text, language: 'pt', modelId: 'cohere-transcribe-2.0-nano', createdAt: '2026-12-09T09:12:00.000Z' };
 }
 
@@ -67,15 +70,16 @@ const slots: readonly Slot[] = [
 for (const slot of slots) {
   const container = document.querySelector<HTMLElement>(`[data-message="${slot.message}"] .inline-slot`);
   if (container === null) continue;
-  const ui = new InlineTranscriptUi({
+  const note = new InlineNote({
     document,
+    messageId: slot.message,
     fallback: false,
     theme,
     onRequest: () => undefined,
     onCopy: () => undefined,
   });
-  container.append(ui.host);
-  ui.setState(slot.state);
+  note.mount(container);
+  note.render(slot.state, false);
 }
 
 document.documentElement.dataset.ready = 'true';

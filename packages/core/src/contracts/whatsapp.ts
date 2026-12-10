@@ -137,6 +137,16 @@ export interface WhatsAppAdapterOptions {
    */
   readonly onTranscribeRequested?: (message: VoiceMessageRef) => void;
   /**
+   * Reads a transcript that already exists for a message (stored history), by
+   * message id. The adapter calls it every time it renders a note, including
+   * the first paint of a row that just mounted, so a reopened conversation
+   * shows its transcripts without a round trip.
+   *
+   * Message ids are unique per account, so no chat id is needed: the lookup
+   * must work even before the adapter knows which chat is open.
+   */
+  readonly storedTranscript?: (messageId: string) => InlineTranscriptState | null;
+  /**
    * Timing knobs. Defaults are tuned for WhatsApp Web; tests override them to
    * keep debounce and scroll settling short.
    */

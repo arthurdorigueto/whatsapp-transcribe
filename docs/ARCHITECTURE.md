@@ -154,6 +154,69 @@ Cancellation is always explicit: `job.cancel` (page) → `infer.cancel`
 (background) → worker job abort; `RpcPeer`'s `AbortSignal` only rejects the
 local promise and never cancels remote work.
 
+### 4.1.1 How a transcript reaches the bubble
+
+The inline box is a *projection* of state the adapter already holds; nothing
+waits for a round trip to paint a row that WhatsApp mounted.
+
+- **One source of truth, complete before rows mount.**
+  `WhatsAppAdapterOptions.storedTranscript(messageId)` is the synchronous read
+  side of the transcript store (`content.ts` keeps the records received from the
+  background in memory). `InlineLayer` calls it through
+  `callback.stateFor(messageId)` on every paint, so a row that mounts while the
+  transcript is already known renders it on its first task — no placeholder, no
+  `"Transcrevendo…"` flash, no second layout pass.
+- **Two objects, one job each.** `content/note.ts` (`InlineNote`) owns one
+  shadow root per voice note: CSSOM-adopted stylesheet (no `<style>` parse per
+  note), structural repaint only when a *shape key* (status × fallback ×
+  confirm × collapse) changes, `textContent` for the transcript, and its own
+  `Copiado`/expand/confirm behaviour. `content/layer.ts` (`InlineLayer`) maps
+  `data-id` → row → host, and is the only place that touches WhatsApp's DOM.
+- **Idempotent, cheap writes.** `reconcile(rows, chat)` for a full pass,
+  `touch(row, chat)` for the rows WhatsApp says appeared or re-rendered,
+  `applyState(messageId)` after a state change. The happy path is one attribute
+  read, one `contains()` and a `render()` that compares two strings. The DOM is
+  the truth for "is the host still there": a React re-render that drops it is
+  re-attached in the same task.
+- **Scroll stability is a property of the batch, not a patch.** Nothing
+  occupies height before there is text: the idle chip and the `Transcrevendo…`
+  pill live in an out-of-flow dock (`position:absolute`) inside the note's host,
+  so mounting a row and starting a transcription cannot move the list. The
+  bubble grows exactly once, when the transcript or an error arrives. The dock
+  spans the bubble and centres the chip on the middle of its last line — the
+  only band that is free on both sides of a real 336×67 voice bubble (duration
+  ends at x81 incoming / x143 outgoing, the time label starts at x221 / x280; a
+  20px chip lands at x158..178 and an incoming bubble's avatar at x271..326 is
+  never touched). Knobs: `--wa-chip-block` (`-21px`, the offset from the flow
+  end that centres the chip on the time line) and `--wa-chip-inline-shift`
+  (`0px`, an inline nudge away from the centre); the dock is click-through, with
+  only its own controls accepting pointer events.
+  `note.ts` exports `occupiesHeight()`/`resizesHeight()`; the layer samples the
+  scroll position only for writes that can resize a row (`wouldResize()`), and
+  decides the strategy once per scroller: when the engine supports
+  `overflow-anchor` and neither the scroller nor an ancestor disables it, the
+  browser owns the correction and the layer only re-pins a list that was glued
+  to the bottom; otherwise it measures one anchor (hit-test at the top of the
+  viewport) and applies a single `scrollTop` delta. Both paths are unit-tested.
+- **No wrong first frame.** Theme (`body.dark`/`html` class, observed with a
+  MutationObserver) and direction (`message-out` / `data-outgoing`, then the
+  tick's `aria-label` — `Lida`/`Entregue`/`Read`/`Delivered`/… — or a leading
+  `Você:`/`You:` sender prefix, which is what a real voice row actually carries;
+  `isGreenish` only as a last resort) are known before insertion. When nothing
+  is measurable the note paints as incoming, the neutral palette. Collapse fades
+  with a CSS `mask-image` instead of reading the bubble colour, and only
+  opacity/transform animate (`prefers-reduced-motion` respected).
+- **Rendering never waits for identity.** The chat id is resolved through the
+  page bridge asynchronously; rows already paint under a provisional
+  `dom:<title>` id. The *published* surface (`onChatChanged`,
+  `onVoiceMessages`, `onVoiceMessageVisible`, `listVoiceMessages()`) is withheld
+  until the id is resolved, so a transcript is never filed under a chat that
+  does not exist. A second pass with the resolved id re-binds the mounted notes
+  in place, and a `Transcrever` click made during that window is held (the note
+  keeps its zero-height pending pill) until the real ref exists — if the page
+  modules turn out to be missing, it opens the fallback confirmation instead of
+  firing a capture that cannot work.
+
 ### 4.2 Export
 
 `transcripts.export` (UI) / `transcripts.list` (content) return persisted

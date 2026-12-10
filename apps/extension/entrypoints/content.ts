@@ -8,7 +8,6 @@ import {
   type DumpRequest,
   type InlineTranscriptState,
   type ModelId,
-  type RuntimePortLike,
   type Settings,
   type TranscriptRecord,
   type VoiceMessageRef,
@@ -17,6 +16,7 @@ import {
 } from '@whatsapp-transcribe/core';
 import { createWhatsAppAdapter, errorMessage } from '@whatsapp-transcribe/whatsapp';
 import { createBrowserQueueChannel } from '../lib/auto-transcribe/browser-channel';
+import { catchInvalidation, createContextGuard } from '../lib/extension-context';
 import {
   createQueueRunner,
   type ModelAvailability,
@@ -68,16 +68,70 @@ export default defineContentScript({
   matches: ['https://web.whatsapp.com/*'],
   runAt: 'document_idle',
   async main(ctx) {
-    let settings = await readSettings();
     const records = new Map<string, TranscriptRecord>();
+    /** Same records, keyed by message id: the inline UI's synchronous lookup. */
+    const recordsByMessage = new Map<string, TranscriptRecord>();
     const jobMessages = new Map<string, VoiceMessageRef>();
 
     let adapter: WhatsAppAdapter | null = null;
     let client: PageClient | null = null;
     let queue: QueueRunner | null = null;
     let runner: DumpRunner | null = null;
-    let modelId: ModelId | null = settings.modelId;
+    let modelId: ModelId | null = null;
     let disposed = false;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+    /**
+     * Stops everything the page holds. Runs exactly once, either because the
+     * extension was reloaded/updated/disabled (`guard`) or because WXT handed
+     * the page to a newer content script (`ctx.onInvalidated`).
+     */
+    const teardown = (): void => {
+      if (disposed) return;
+      disposed = true;
+      if (heartbeatTimer !== null) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      try {
+        // The namespace may already be dead; a dead listener is gone anyway.
+        browser.storage.onChanged.removeListener(onSettingsChanged);
+      } catch {
+        // Nothing left to unregister.
+      }
+      try {
+        queue?.dispose();
+        adapter?.stop();
+        client?.dispose();
+      } catch (error) {
+        // A dead port can throw on disconnect; the context is gone anyway.
+        console.debug('[wts] teardown hit a dead channel', error);
+      }
+    };
+
+    /**
+     * One switch for "the extension is gone": the guard turns every later
+     * `browser.*` call into a no-op and the error net swallows the invalidation
+     * errors thrown by code we cannot wrap (port callbacks, observers). Both
+     * are installed before the first extension call, and teardown is the same
+     * path WXT's own invalidation uses.
+     */
+    const guard = createContextGuard({
+      api: browser,
+      onInvalidated: teardown,
+      debug: (message) => console.debug(message),
+    });
+    const stopInvalidationNet = catchInvalidation(guard);
+    ctx.onInvalidated(() => {
+      stopInvalidationNet();
+      guard.invalidate('wxt context invalidated');
+    });
+
+    const initial = await guard.run(() => readSettings());
+    // A dead context during the first await: nothing to inject, nothing to log.
+    if (initial === undefined) return;
+    let settings: Settings = initial;
+    modelId = settings.modelId;
 
     /**
      * Resolves once the stored transcripts are loaded (or loading failed), so the
@@ -119,12 +173,22 @@ export default defineContentScript({
       for (const message of adapter.listVoiceMessages()) renderStored(message);
     }
 
-    async function loadStoredTranscripts(chatId: string | null): Promise<void> {
+    function remember(record: TranscriptRecord): void {
+      records.set(messageKey(record), record);
+      recordsByMessage.set(record.messageId, record);
+    }
+
+    /**
+     * One fetch for every chat. The inline UI looks transcripts up by message id
+     * synchronously, so it never waits for a per-chat round trip again.
+     */
+    async function loadStoredTranscripts(): Promise<void> {
       const active = client;
       if (active === null) return;
       try {
-        const stored = await active.listTranscripts(chatId ?? undefined);
-        for (const record of stored) records.set(messageKey(record), record);
+        const stored = await active.listTranscripts();
+        for (const record of stored) remember(record);
+        // Rows mounted before the table arrived were painted as untranscribed.
         renderStoredInCurrentChat();
       } catch (error) {
         console.warn('[wts] could not load stored transcripts', error);
@@ -190,16 +254,19 @@ export default defineContentScript({
         }
         void queue?.requestManual(message);
       },
+      // The adapter paints stored transcripts itself, on the frame a row
+      // mounts: nothing here has to react to new rows any more.
+      storedTranscript: (messageId) => {
+        const record = recordsByMessage.get(messageId);
+        return record === undefined ? null : doneState(record);
+      },
       onChatChanged: (chat) => {
-        void loadStoredTranscripts(chat?.chatId ?? null);
         void queue?.chatChanged(chat?.chatId ?? null);
       },
       onVoiceMessages: (messages) => {
-        for (const message of messages) renderStored(message);
         void queue?.offerVisible(messages);
       },
       onVoiceMessageVisible: (message) => {
-        renderStored(message);
         void queue?.offerVisible([message]);
       },
     });
@@ -219,7 +286,7 @@ export default defineContentScript({
         if (ref !== null) safeRender(ref, { status: 'pending' });
       },
       onRecord: (record) => {
-        records.set(messageKey(record), record);
+        remember(record);
         const ref = requireAdapter().findMessage(record.chatId, record.messageId);
         if (ref !== null) safeRender(ref, doneState(record));
       },
@@ -245,7 +312,7 @@ export default defineContentScript({
         client: active,
         isTranscribed: (message) => records.has(messageKey(message)),
         onTranscript: (record) => {
-          records.set(messageKey(record), record);
+          remember(record);
           const ref = adapter?.findMessage(record.chatId, record.messageId) ?? null;
           if (ref === null) return;
           safeRender(ref, doneState(record));
@@ -270,8 +337,7 @@ export default defineContentScript({
           modelId = selected;
         })
         .catch(() => undefined);
-      // Every chat, so the queue never re-transcribes a note stored earlier.
-      void loadStoredTranscripts(null).finally(() => {
+      void loadStoredTranscripts().finally(() => {
         markHistoryLoaded();
         queue?.resume();
       });
@@ -285,8 +351,8 @@ export default defineContentScript({
       });
       nextClient.on('transcribe.completed', ({ record }) => {
         const ref = adapter?.findMessage(record.chatId, record.messageId) ?? null;
+        remember(record);
         if (ref === null) return;
-        records.set(messageKey(record), record);
         safeRender(ref, doneState(record));
       });
       nextClient.on('transcribe.failed', ({ jobId, error }) => {
@@ -306,7 +372,9 @@ export default defineContentScript({
 
     function connect(attempt = 0): void {
       if (disposed) return;
-      const port: RuntimePortLike = browser.runtime.connect({ name: PAGE_PORT_NAME });
+      const port = guard.call(() => browser.runtime.connect({ name: PAGE_PORT_NAME }));
+      // The extension died between the timer and this call: stop quietly.
+      if (port === undefined) return;
       const nextClient = new PageClient(port);
       nextClient
         .ping()
@@ -322,6 +390,7 @@ export default defineContentScript({
     }
 
     function heartbeat(active: PageClient): void {
+      if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
       const timer = setInterval(() => {
         if (disposed) {
           clearInterval(timer);
@@ -334,7 +403,7 @@ export default defineContentScript({
           scheduleReconnect(0);
         });
       }, HEARTBEAT_MS);
-      ctx.onInvalidated(() => clearInterval(timer));
+      heartbeatTimer = timer;
     }
 
     /** Settings changed in the popup/options: the queue must follow. */
@@ -348,16 +417,12 @@ export default defineContentScript({
       // queue re-scope, rescan the open chat and retry a blocked model.
       void queue?.settingsChanged();
     }
-    browser.storage.onChanged.addListener(onSettingsChanged);
+    guard.call(() => {
+      browser.storage.onChanged.addListener(onSettingsChanged);
+    });
 
+    if (disposed) return;
     adapter.start();
     connect();
-    ctx.onInvalidated(() => {
-      disposed = true;
-      browser.storage.onChanged.removeListener(onSettingsChanged);
-      queue?.dispose();
-      adapter?.stop();
-      client?.dispose();
-    });
   },
 });

@@ -77,7 +77,48 @@ interface WasmBindingsModule {
 
 type CreateTranscribeModule = (options?: {
   locateFile?: (path: string, prefix: string) => string;
+  print?: (text: string) => void;
+  printErr?: (text: string) => void;
 }) => Promise<unknown>;
+
+/** Console methods the engine log is spread over. */
+export interface EngineLogSink {
+  debug(...data: unknown[]): void;
+  warn(...data: unknown[]): void;
+  error(...data: unknown[]): void;
+}
+
+const LOG_PREFIX = /^\[transcribe (error|warn|info|debug)\]\s?([\s\S]*)$/;
+
+/**
+ * Routes one engine log line to the console method that matches its level.
+ *
+ * `transcribe-wasm-api.cpp` writes every line to stderr as
+ * `[transcribe <level>] <msg>`, and Emscripten's default stderr sink is
+ * `console.error` — which makes Chrome list every info/debug line of the engine
+ * as an error of the extension. Anything unprefixed (or a level we do not know)
+ * is unexpected output and stays an error.
+ */
+export function routeEngineLine(line: string, sink: EngineLogSink = console): void {
+  const match = LOG_PREFIX.exec(line);
+  if (match === null) {
+    sink.error(line);
+    return;
+  }
+  const level = match[1];
+  const message = match[2] ?? '';
+  if (level === 'debug' || level === 'info') sink.debug(message);
+  else if (level === 'warn') sink.warn(message);
+  else sink.error(message);
+}
+
+/** Same routing for a chunk that may hold more than one line. */
+export function routeEngineOutput(text: string, sink: EngineLogSink = console): void {
+  for (const line of text.split('\n')) {
+    if (line === '') continue;
+    routeEngineLine(line.endsWith('\r') ? line.slice(0, -1) : line, sink);
+  }
+}
 
 export interface WasmBackend {
   readonly bindings: WasmBindings;
@@ -91,6 +132,8 @@ export interface LoadWasmBackendOptions {
   readonly assetBaseUrl: string;
   /** Ask for the pthread build; only true when `crossOriginIsolated` is real. */
   readonly threads: number;
+  /** Where engine log lines go; `console` by default. */
+  readonly log?: EngineLogSink;
 }
 
 const GLUE_SINGLE = 'transcribe.mjs';
@@ -120,10 +163,11 @@ export async function loadWasmBackend(options: LoadWasmBackendOptions): Promise<
         ]
       : [{ glue: GLUE_SINGLE, threads: 1 }];
 
+  const log = options.log ?? console;
   let lastError: unknown;
   for (const attempt of attempts) {
     try {
-      return await instantiate(options.assetBaseUrl, attempt.glue, attempt.threads);
+      return await instantiate(options.assetBaseUrl, attempt.glue, attempt.threads, log);
     } catch (error) {
       lastError = error;
     }
@@ -144,7 +188,12 @@ export async function loadWasmBackend(options: LoadWasmBackendOptions): Promise<
   );
 }
 
-async function instantiate(baseUrl: string, glue: string, threads: number): Promise<WasmBackend> {
+async function instantiate(
+  baseUrl: string,
+  glue: string,
+  threads: number,
+  log: EngineLogSink,
+): Promise<WasmBackend> {
   const glueUrl = assetUrl(baseUrl, glue);
   const bindingsUrl = assetUrl(baseUrl, BINDINGS);
 
@@ -161,10 +210,18 @@ async function instantiate(baseUrl: string, glue: string, threads: number): Prom
     throw new Error(`wasm bindings ${BINDINGS} has no TranscribeWasm export`);
   }
 
+  // Own enumerable keys become `Module.<name>` for Emscripten, and the pthread
+  // glue forwards exactly these to its workers (`propertyIsEnumerable` above
+  // `worker.postMessage({cmd: 1, handlers})`); the main thread then calls them
+  // back for `cmd: 9`. So one pair of sinks covers the main thread and every
+  // worker thread without touching the prebuilt wasm.
+  const onLog = (text: string): void => routeEngineOutput(text, log);
   const module = await (factory as CreateTranscribeModule)({
     // The wasm binary sits next to the glue; with the pthread build the worker
     // helper does too, and Emscripten resolves it from `import.meta.url`.
     locateFile: (path: string) => new URL(path, glueUrl).href,
+    print: onLog,
+    printErr: onLog,
   });
   const bindings = new bindingsModule.TranscribeWasm(module);
   return {

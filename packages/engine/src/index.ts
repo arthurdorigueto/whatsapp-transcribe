@@ -21,6 +21,9 @@ export {
 
 export {
   loadWasmBackend,
+  routeEngineLine,
+  routeEngineOutput,
+  type EngineLogSink,
   type WasmBackend,
   type WasmBindings,
   type WasmModelHandle,

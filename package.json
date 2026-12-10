@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-transcribe",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "private": true,
   "description": "Local, private transcription of WhatsApp Web voice messages (Chrome and Firefox extension)",
   "type": "module",
