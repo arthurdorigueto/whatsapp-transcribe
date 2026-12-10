@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../errors';
 import { RpcPeer, createLoopbackChannels } from './rpc';
+import type { RpcChannel, RpcMessage } from './rpc';
 
 type TestMethods = {
   'math.add': { params: { a: number; b: number }; result: number };
@@ -23,6 +24,58 @@ const createPeers = (options: { timeoutMs?: number } = {}) => {
     ...options,
   });
   return { client, server };
+};
+
+type ManualChannel = {
+  posted: RpcMessage[];
+  deliver: (message: unknown) => void;
+};
+
+const createManualChannel = (options: { unsubscribeThrows?: boolean } = {}): RpcChannel & ManualChannel => {
+  const posted: RpcMessage[] = [];
+  const listeners = new Set<(message: unknown) => void>();
+  const channel = {
+    posted,
+    post: (message: RpcMessage) => {
+      posted.push(message);
+    },
+    subscribe: (listener: (message: unknown) => void) => {
+      listeners.add(listener);
+      return () => {
+        if (options.unsubscribeThrows === true) {
+          throw new AppError('internal', 'Attempting to use a disconnected port object');
+        }
+        listeners.delete(listener);
+      };
+    },
+    deliver: (message: unknown) => {
+      for (const listener of [...listeners]) listener(message);
+    },
+  };
+  return channel;
+};
+
+const request = (id: string, method: string, params: unknown): unknown => ({
+  kind: 'request',
+  id,
+  method,
+  params,
+});
+
+const collectUnhandledRejections = async (run: () => Promise<void>): Promise<unknown[]> => {
+  const seen: unknown[] = [];
+  const onRejection = (reason: unknown): void => {
+    seen.push(reason);
+  };
+  process.on('unhandledRejection', onRejection);
+  try {
+    await run();
+    // Node reports an unhandled rejection on a later macrotask.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+  return seen;
 };
 
 describe('RpcPeer', () => {
@@ -123,6 +176,59 @@ describe('RpcPeer', () => {
     const request = client.request('math.slow', {});
     client.dispose();
     await expect(request).rejects.toMatchObject({ code: 'cancelled' });
+  });
+
+  it('drops requests that are delivered after disposal', async () => {
+    const channel = createManualChannel();
+    const peer = new RpcPeer<TestMethods>(channel, { idPrefix: 'page' });
+    const handler = vi.fn(() => 0);
+    peer.handle('math.add', handler);
+
+    peer.dispose();
+    channel.deliver(request('page-1', 'math.add', { a: 1, b: 1 }));
+    await Promise.resolve();
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(channel.posted).toEqual([]);
+  });
+
+  it('sends no reply, and raises no unhandled rejection, when a handler outlives the peer', async () => {
+    const rejections = await collectUnhandledRejections(async () => {
+      const channel = createManualChannel();
+      const peer = new RpcPeer<TestMethods>(channel, { idPrefix: 'page' });
+      let release = (): void => undefined;
+      peer.handle('math.slow', async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        throw new AppError('internal', 'the background went away mid-request');
+      });
+
+      channel.deliver(request('page-1', 'math.slow', {}));
+      await Promise.resolve();
+      peer.dispose();
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(channel.posted).toEqual([]);
+    });
+
+    expect(rejections).toEqual([]);
+  });
+
+  it('still tears down when the channel throws while unsubscribing', async () => {
+    const channel = createManualChannel({ unsubscribeThrows: true });
+    const peer = new RpcPeer<TestMethods>(channel, { idPrefix: 'page', timeoutMs: 0 });
+    const handler = vi.fn(() => 0);
+    peer.handle('math.add', handler);
+    const pending = peer.request('math.add', { a: 1, b: 1 });
+
+    expect(() => peer.dispose()).not.toThrow();
+    await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+
+    channel.deliver(request('page-2', 'math.add', { a: 1, b: 1 }));
+    await Promise.resolve();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('ignores malformed messages', async () => {

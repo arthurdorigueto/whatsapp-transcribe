@@ -109,6 +109,12 @@ export class PipelineService {
   }
 
   attachPage(port: RuntimePortLike): PageSession {
+    // The runtime can report one port more than once (a worker restart that
+    // replays the connection). Two sessions on one port would both answer the
+    // same request, so hand back the live session for that port instead.
+    for (const session of this.pages.values()) {
+      if (session.port === port && !session.closed) return session;
+    }
     this.sessionCounter += 1;
     const session = new PageSession(this, port, `page-${this.sessionCounter}`);
     this.pages.set(session.id, session);
@@ -116,6 +122,9 @@ export class PipelineService {
   }
 
   attachUi(port: RuntimePortLike): UiSession {
+    for (const session of this.uis) {
+      if (session.port === port && !session.closed) return session;
+    }
     this.sessionCounter += 1;
     const session = new UiSession(this, port, `ui-${this.sessionCounter}`);
     this.uis.add(session);
@@ -792,6 +801,7 @@ export class PipelineService {
 /** One `wts:page` port: a WhatsApp tab. */
 export class PageSession {
   readonly id: string;
+  readonly port: RuntimePortLike;
   private readonly service: PipelineService;
   private readonly peer: ReturnType<typeof createRpcPeerFromPort<PageMethods, PageEvents>>;
   private disposed = false;
@@ -799,6 +809,7 @@ export class PageSession {
 
   constructor(service: PipelineService, port: RuntimePortLike, idPrefix: string) {
     this.service = service;
+    this.port = port;
     this.id = `${idPrefix}-${Math.random().toString(36).slice(2, 8)}`;
     this.peer = createRpcPeerFromPort<PageMethods, PageEvents>(port, {
       idPrefix: this.id,
@@ -836,6 +847,11 @@ export class PageSession {
     }
   }
 
+  /** True once the port is gone or the service was disposed. */
+  get closed(): boolean {
+    return this.disposed;
+  }
+
   emit<K extends keyof PageEvents & string>(event: K, payload: PageEvents[K]): void {
     if (!this.disposed) this.peer.emit(event, payload);
   }
@@ -851,11 +867,13 @@ export class PageSession {
 /** One `wts:ui` port: popup or options page. */
 export class UiSession {
   readonly peer: ReturnType<typeof createRpcPeerFromPort<UiMethods, UiEvents>>;
+  readonly port: RuntimePortLike;
   private readonly service: PipelineService;
   private disposed = false;
 
   constructor(service: PipelineService, port: RuntimePortLike, idPrefix: string) {
     this.service = service;
+    this.port = port;
     this.peer = createRpcPeerFromPort<UiMethods, UiEvents>(port, {
       idPrefix,
       timeoutMs: 0,
@@ -892,6 +910,10 @@ export class UiSession {
       };
       disconnect.addListener(onDisconnect);
     }
+  }
+
+  get closed(): boolean {
+    return this.disposed;
   }
 
   emit<K extends keyof UiEvents & string>(event: K, payload: UiEvents[K]): void {

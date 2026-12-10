@@ -25,11 +25,10 @@ import {
 import { DumpRunner } from '../lib/pipeline/dump-runner';
 import { createFakeWhatsAppAdapter } from '../lib/pipeline/fake-adapter';
 import { PageClient } from '../lib/pipeline/page-client';
+import { createPageConnection, type PageConnection } from '../lib/pipeline/page-connection';
 import { saveFile } from '../lib/pipeline/save-file';
 
 const FAKE_ENGINE = Boolean(import.meta.env.WXT_FAKE_ENGINE);
-const RECONNECT_DELAYS_MS = [250, 1_000, 3_000, 10_000];
-const HEARTBEAT_MS = 5_000;
 
 function messageKey(message: { chatId: string; messageId: string }): string {
   return `${message.chatId}:${message.messageId}`;
@@ -74,12 +73,20 @@ export default defineContentScript({
     const jobMessages = new Map<string, VoiceMessageRef>();
 
     let adapter: WhatsAppAdapter | null = null;
-    let client: PageClient | null = null;
+    let connection: PageConnection | null = null;
     let queue: QueueRunner | null = null;
     let runner: DumpRunner | null = null;
     let modelId: ModelId | null = null;
     let disposed = false;
-    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+    /**
+     * The client the background can be reached through right now. `null` while
+     * it is being (re)connected, which callers must treat as "not yet", never as
+     * "no model": the queue waits instead of failing the note.
+     */
+    function liveClient(): PageClient | null {
+      return connection?.client ?? null;
+    }
 
     /**
      * Stops everything the page holds. Runs exactly once, either because the
@@ -89,10 +96,6 @@ export default defineContentScript({
     const teardown = (): void => {
       if (disposed) return;
       disposed = true;
-      if (heartbeatTimer !== null) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-      }
       try {
         // The namespace may already be dead; a dead listener is gone anyway.
         browser.storage.onChanged.removeListener(onSettingsChanged);
@@ -102,7 +105,8 @@ export default defineContentScript({
       try {
         queue?.dispose();
         adapter?.stop();
-        client?.dispose();
+        // Stops the heartbeat and disposes the client, if any.
+        connection?.stop();
       } catch (error) {
         // A dead port can throw on disconnect; the context is gone anyway.
         console.debug('[wts] teardown hit a dead channel', error);
@@ -183,7 +187,7 @@ export default defineContentScript({
      * synchronously, so it never waits for a per-chat round trip again.
      */
     async function loadStoredTranscripts(): Promise<void> {
-      const active = client;
+      const active = liveClient();
       if (active === null) return;
       try {
         const stored = await active.listTranscripts();
@@ -204,7 +208,7 @@ export default defineContentScript({
       audio: Blob,
       onJobStarted?: (jobId: string) => void,
     ): Promise<TranscriptRecord> {
-      const active = client;
+      const active = liveClient();
       // Transient: the queue tries again once the background is back.
       if (active === null) throw new AppError('network_error', 'a extensão ainda está acordando');
       return active.transcribe({
@@ -228,7 +232,7 @@ export default defineContentScript({
      * worker restarting) is `offline`, never "no model": the queue just waits.
      */
     async function modelAvailable(): Promise<ModelAvailability> {
-      const active = client;
+      const active = liveClient();
       if (active === null) return 'offline';
       try {
         const installed = await active.modelsInstalled();
@@ -245,7 +249,7 @@ export default defineContentScript({
       onTranscribeRequested: (message) => {
         // The adapter's inline button is the only in-page affordance: nothing
         // else is injected into WhatsApp Web.
-        if (client === null) {
+        if (liveClient() === null) {
           safeRender(message, {
             status: 'error',
             message: 'A extensão não está conectada. Recarregue a página.',
@@ -305,7 +309,7 @@ export default defineContentScript({
     void queue.start();
 
     async function runDump(request: DumpRequest): Promise<void> {
-      const active = client;
+      const active = liveClient();
       if (active === null || adapter === null) return;
       runner = new DumpRunner({
         adapter,
@@ -329,7 +333,6 @@ export default defineContentScript({
     }
 
     function bind(nextClient: PageClient): void {
-      client = nextClient;
       void nextClient
         .modelsInstalled()
         .then((models) => {
@@ -364,48 +367,6 @@ export default defineContentScript({
       nextClient.on('dump.file', ({ file }) => saveFile(file));
     }
 
-    function scheduleReconnect(attempt: number): void {
-      if (disposed) return;
-      const delay = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] ?? 10_000;
-      setTimeout(() => connect(attempt + 1), delay);
-    }
-
-    function connect(attempt = 0): void {
-      if (disposed) return;
-      const port = guard.call(() => browser.runtime.connect({ name: PAGE_PORT_NAME }));
-      // The extension died between the timer and this call: stop quietly.
-      if (port === undefined) return;
-      const nextClient = new PageClient(port);
-      nextClient
-        .ping()
-        .then(() => {
-          bind(nextClient);
-          heartbeat(nextClient);
-        })
-        .catch((error: unknown) => {
-          nextClient.dispose();
-          console.warn('[wts] background is not ready, retrying', error);
-          scheduleReconnect(attempt);
-        });
-    }
-
-    function heartbeat(active: PageClient): void {
-      if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
-      const timer = setInterval(() => {
-        if (disposed) {
-          clearInterval(timer);
-          return;
-        }
-        void active.ping().catch(() => {
-          clearInterval(timer);
-          active.dispose();
-          if (client === active) client = null;
-          scheduleReconnect(0);
-        });
-      }, HEARTBEAT_MS);
-      heartbeatTimer = timer;
-    }
-
     /** Settings changed in the popup/options: the queue must follow. */
     function onSettingsChanged(changes: Record<string, { newValue?: unknown }>, area: string): void {
       if (area !== 'local') return;
@@ -423,6 +384,11 @@ export default defineContentScript({
 
     if (disposed) return;
     adapter.start();
-    connect();
+    connection = createPageConnection({
+      connect: () => guard.call(() => browser.runtime.connect({ name: PAGE_PORT_NAME })) ?? null,
+      bind,
+      debug: (message: string, ...details: unknown[]) => console.debug(`[wts] ${message}`, ...details),
+    });
+    connection.start();
   },
 });

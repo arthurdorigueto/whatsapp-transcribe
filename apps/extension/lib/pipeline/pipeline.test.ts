@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   AppError,
   RpcPeer,
+  channelFromRuntimePort,
   createLoopbackChannels,
   type EngineWorkerEvents,
   type EngineWorkerMethods,
+  type InferenceEvents,
+  type InferenceMethods,
   type RuntimePortLike,
   type TranscribeProgress,
   type TranscriptionEngine,
@@ -12,36 +15,73 @@ import {
   type UiMethods,
 } from '@whatsapp-transcribe/core';
 import { serveEngineWorker } from '@whatsapp-transcribe/engine';
-import { PipelineService } from './background-service';
+import { PipelineService, UiSession } from './background-service';
 import { createFakeEngine, createFakeModelStore } from './fake-engine';
 import type { EngineClient } from './inference-host';
 import { serveInferenceHost } from './inference-host';
-import { createLocalInferenceLink, type InferenceLink } from './inference-link';
+import {
+  PortBoundInferenceLink,
+  createLocalInferenceLink,
+  type InferenceLink,
+} from './inference-link';
+import { createPageConnection } from './page-connection';
 import { PageClient } from './page-client';
 import { createRpcPeerFromPort } from './peer';
 import { createMemoryKeyValueStore, createSettingsStore, createTranscriptStore } from './storage';
 
+/** A port pair whose ends can go away, like a service worker being replaced. */
+interface TestPort extends RuntimePortLike {
+  /** Closes both ends and notifies the other side, like the runtime does. */
+  disconnect(): void;
+}
+
 /**
  * Two `runtime.Port` stand-ins wired to each other.
- * `queueMicrotask` mirrors the async delivery of a real port.
+ * `queueMicrotask` mirrors the async delivery of a real port, and posting on a
+ * disconnected port throws the same message Chrome throws.
  */
-function createPortPair(): [RuntimePortLike, RuntimePortLike] {
-  const listeners: Record<'left' | 'right', Set<(message: unknown) => void>> = {
+function createPortPair(): [TestPort, TestPort] {
+  type Side = 'left' | 'right';
+  const messages: Record<Side, Set<(message: unknown) => void>> = {
     left: new Set(),
     right: new Set(),
   };
-  const make = (self: 'left' | 'right', other: 'left' | 'right'): RuntimePortLike => ({
-    postMessage: (message: unknown) => {
-      queueMicrotask(() => {
-        for (const listener of [...listeners[other]]) listener(message);
-      });
-    },
-    onMessage: {
-      addListener: (listener) => listeners[self].add(listener),
-      removeListener: (listener) => listeners[self].delete(listener),
-    },
-  });
-  return [make('left', 'right'), make('right', 'left')];
+  const disconnects: Record<Side, Set<() => void>> = { left: new Set(), right: new Set() };
+  const open = { left: true, right: true };
+  const otherOf = (side: Side): Side => (side === 'left' ? 'right' : 'left');
+  const make = (self: Side): TestPort => {
+    const other = otherOf(self);
+    return {
+      postMessage: (message: unknown) => {
+        if (!open[self] || !open[other]) {
+          throw new Error('Attempting to use a disconnected port object');
+        }
+        queueMicrotask(() => {
+          for (const listener of [...messages[other]]) listener(message);
+        });
+      },
+      onMessage: {
+        addListener: (listener) => messages[self].add(listener),
+        removeListener: (listener) => messages[self].delete(listener),
+      },
+      onDisconnect: {
+        addListener: (listener) => disconnects[self].add(listener),
+        removeListener: (listener) => disconnects[self].delete(listener),
+      },
+      disconnect: () => {
+        if (!open[self]) return;
+        open.left = false;
+        open.right = false;
+        const notified = [...disconnects[other]];
+        disconnects.left.clear();
+        disconnects.right.clear();
+        messages.left.clear();
+        messages.right.clear();
+        for (const listener of notified) listener();
+      },
+    };
+  };
+  return [make('left'), make('right')];
 }
 
 function createEngineClient(engine = createFakeEngine()): EngineClient {
@@ -67,10 +107,22 @@ interface Harness {
   readonly transcripts: ReturnType<typeof createTranscriptStore>;
   readonly link: InferenceLink;
   readonly settings: ReturnType<typeof createSettingsStore>;
+  readonly background: TestPort;
 }
 
-function createHarness(engine?: TranscriptionEngine, createExporter?: () => never | { format: 'txt'; extension: string; mimeType: string; serialize: () => string }): Harness {
-  const link = createLocalInferenceLink(
+type ServiceExporterFactory = () => never | {
+  format: 'txt';
+  extension: string;
+  mimeType: string;
+  serialize: () => string;
+};
+
+const missingExporter: ServiceExporterFactory = () => {
+  throw new AppError('not_implemented', "exporters are another agent's surface");
+};
+
+function createInferenceLink(engine?: TranscriptionEngine): InferenceLink {
+  return createLocalInferenceLink(
     (channel) => {
       serveInferenceHost(channel, {
         store: createFakeModelStore(),
@@ -85,26 +137,42 @@ function createHarness(engine?: TranscriptionEngine, createExporter?: () => neve
     },
     { idPrefix: 'test-link' },
   );
+}
 
+/** One background "instance": the stores outlive it, the service does not. */
+function createRuntime(engine?: TranscriptionEngine, createExporter?: ServiceExporterFactory) {
+  const link = createInferenceLink(engine);
   const kv = createMemoryKeyValueStore();
   const settings = createSettingsStore(kv);
   const transcripts = createTranscriptStore(kv);
-  const service = new PipelineService({
-    link,
-    settings,
-    transcripts,
-    version: 'test',
-    createExporter:
-      (createExporter as PipelineServiceExporter | undefined) ??
-      (() => {
-        throw new AppError('not_implemented', 'exporters are another agent\'s surface');
-      }),
-  });
+  const createService = (): PipelineService =>
+    new PipelineService({
+      link,
+      settings,
+      transcripts,
+      version: 'test',
+      createExporter: (createExporter as PipelineServiceExporter | undefined) ?? missingExporter,
+    });
+  return { link, kv, settings, transcripts, createService };
+}
+
+function createHarness(engine?: TranscriptionEngine, createExporter?: ServiceExporterFactory): Harness {
+  const { link, settings, transcripts, createService } = createRuntime(engine, createExporter);
+  const service = createService();
 
   const [pagePort, backgroundPort] = createPortPair();
   service.attachPage(backgroundPort);
   const client = new PageClient(pagePort);
-  return { service, client, transcripts, link, settings };
+  return { service, client, transcripts, link, settings, background: backgroundPort };
+}
+
+/** Polls until `condition` holds: the runtime delivers on later microtasks. */
+async function waitFor(condition: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error(`timed out waiting for ${label}`);
 }
 
 const MESSAGE = {
@@ -397,5 +465,210 @@ describe('a download that finishes with the popup closed', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect((await harness.settings.get()).modelId).toBeNull();
+  });
+});
+
+describe('service worker restarts', () => {
+  /** An engine that accepts the job and never finishes it. */
+  const hangingEngine = (): TranscriptionEngine => ({
+    ...createFakeEngine(),
+    transcribe: () => new Promise<never>(() => undefined),
+  });
+
+  it('fails work in flight instead of waiting forever when the port goes away', async () => {
+    const harness = createHarness(hangingEngine());
+    await harness.client.ping();
+
+    let progressed = false;
+    const job = harness.client.transcribe({
+      audio: AUDIO,
+      message: MESSAGE,
+      onProgress: () => {
+        progressed = true;
+      },
+    });
+    const outcome = job.then(
+      () => 'resolved',
+      (error: unknown) => (error as { code?: string }).code,
+    );
+    // Let the upload finish and the job reach the engine, so the promise is
+    // really waiting on the background when it goes away.
+    await waitFor(() => progressed, 'the job to reach the engine');
+
+    harness.background.disconnect();
+
+    // The old code kept this promise pending for ever: that is the freeze.
+    await expect(outcome).resolves.toBe('network_error');
+    expect(harness.client.isClosed).toBe(true);
+    harness.link.dispose();
+  });
+
+  it('hands the page a new client on a new port and keeps transcribing', async () => {
+    const runtime = createRuntime();
+    let service = runtime.createService();
+    const ports: TestPort[] = [];
+
+    const connection = createPageConnection({
+      connect: () => {
+        const [pagePort, backgroundPort] = createPortPair();
+        ports.push(backgroundPort);
+        service.attachPage(backgroundPort);
+        return pagePort;
+      },
+      bind: () => undefined,
+      delays: [0],
+      heartbeatMs: 60_000,
+    });
+
+    try {
+      connection.start();
+      await waitFor(() => connection.client !== null, 'the first connection');
+      const first = connection.client;
+      expect(first).not.toBeNull();
+      if (first === null) return;
+
+      const firstRecord = await first.transcribe({ audio: AUDIO, message: MESSAGE });
+      expect(firstRecord.text).toContain('transcrito pelo motor de teste');
+
+      // The worker is evicted: its port dies and the browser tells the page.
+      const oldBackground = ports[0];
+      oldBackground?.disconnect();
+      service.dispose();
+      await waitFor(() => first.isClosed, 'the stale client to be dropped');
+      expect(connection.client).toBeNull();
+
+      // A new worker instance answers on a fresh port; the page reconnects by
+      // itself, with the same stores behind it.
+      service = runtime.createService();
+      await waitFor(() => connection.client !== null, 'the reconnection');
+      const second = connection.client;
+      expect(second).not.toBeNull();
+      expect(second).not.toBe(first);
+      if (second === null) return;
+
+      const secondRecord = await second.transcribe({
+        audio: AUDIO,
+        message: { ...MESSAGE, messageId: 'msg-2' },
+      });
+      expect(secondRecord.text).toContain('transcrito pelo motor de teste');
+
+      const stored = await runtime.transcripts.list('chat-1');
+      expect(stored).toHaveLength(2);
+    } finally {
+      connection.stop();
+      service.dispose();
+      runtime.link.dispose();
+    }
+  });
+
+  it('stops switching ports once the content script is torn down', async () => {
+    const runtime = createRuntime();
+    const service = runtime.createService();
+    let connects = 0;
+    const connection = createPageConnection({
+      connect: () => {
+        connects += 1;
+        const [pagePort, backgroundPort] = createPortPair();
+        service.attachPage(backgroundPort);
+        return pagePort;
+      },
+      bind: () => undefined,
+      delays: [0],
+    });
+
+    connection.start();
+    await waitFor(() => connection.client !== null, 'the first connection');
+    connection.stop();
+    expect(connection.stopped).toBe(true);
+    expect(connection.client).toBeNull();
+
+    const before = connects;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(connects).toBe(before);
+
+    service.dispose();
+    runtime.link.dispose();
+  });
+
+  it('attaches one port once, even if the runtime reports it twice', () => {
+    const runtime = createRuntime();
+    const service = runtime.createService();
+    const [pagePort, backgroundPort] = createPortPair();
+
+    const first = service.attachPage(backgroundPort);
+    const second = service.attachPage(backgroundPort);
+    expect(second).toBe(first);
+    expect(service.pageSessions()).toHaveLength(1);
+
+    const [uiPort, uiBackgroundPort] = createPortPair();
+    const firstUi = service.attachUi(uiBackgroundPort);
+    const secondUi = service.attachUi(uiBackgroundPort);
+    expect(secondUi).toBe(firstUi);
+    expect(firstUi).toBeInstanceOf(UiSession);
+
+    pagePort.disconnect();
+    uiPort.disconnect();
+    service.dispose();
+    runtime.link.dispose();
+  });
+
+  it('keeps the attached inference host when its port is reported twice', async () => {
+    const link = new PortBoundInferenceLink({
+      createHost: async () => undefined,
+      connectTimeoutMs: 20,
+    });
+    const [hostPort, backgroundPort] = createPortPair();
+    const host = new RpcPeer<InferenceMethods, InferenceEvents>(
+      channelFromRuntimePort(hostPort),
+      { idPrefix: 'host', timeoutMs: 0 },
+    );
+    host.handle('models.installed', () => []);
+
+    try {
+      link.attachPort(backgroundPort);
+      const pending = link.request('models.installed', {});
+      // A replayed onConnect for the same port used to dispose the live peer.
+      link.attachPort(backgroundPort);
+
+      await expect(pending).resolves.toEqual([]);
+      expect(link.connected).toBe(true);
+    } finally {
+      host.dispose();
+      link.dispose();
+    }
+  });
+
+  it('lets go of the inference host when its port disconnects', async () => {
+    const link = new PortBoundInferenceLink({
+      createHost: async () => undefined,
+      connectTimeoutMs: 20,
+    });
+    const [hostPort, backgroundPort] = createPortPair();
+    const [staleHostPort, staleBackgroundPort] = createPortPair();
+    const host = new RpcPeer<InferenceMethods, InferenceEvents>(
+      channelFromRuntimePort(hostPort),
+      { idPrefix: 'host', timeoutMs: 0 },
+    );
+    host.handle('models.installed', () => []);
+
+    try {
+      link.attachPort(backgroundPort);
+      expect(link.connected).toBe(true);
+
+      // A disconnect from another (already replaced) host must not drop this one.
+      link.detach(staleBackgroundPort);
+      expect(link.connected).toBe(true);
+
+      link.detach(backgroundPort);
+      expect(link.connected).toBe(false);
+      await expect(link.request('models.installed', {})).rejects.toMatchObject({
+        code: 'timeout',
+      });
+    } finally {
+      host.dispose();
+      hostPort.disconnect();
+      staleHostPort.disconnect();
+      link.dispose();
+    }
   });
 });

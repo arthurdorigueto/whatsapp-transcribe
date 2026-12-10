@@ -53,20 +53,32 @@ type Listener = (payload: unknown) => void;
  */
 export class PortBoundInferenceLink implements InferenceLink {
   private readonly createHost: () => Promise<void>;
+  private readonly recycleHost: (() => Promise<void>) | undefined;
   private readonly idPrefix: string;
   private readonly connectTimeoutMs: number;
   private readonly listeners = new Map<string, Set<Listener>>();
   private peer: RpcPeer<InferenceMethods, InferenceEvents> | null = null;
+  /** The port `peer` is bound to, so a late duplicate attach cannot steal it. */
+  private attachedPort: RuntimePortLike | null = null;
   private connecting: Promise<void> | null = null;
   private attachWaiter: { resolve: () => void; timer: ReturnType<typeof setTimeout> | null } | null =
     null;
 
   constructor(options: {
     createHost: () => Promise<void>;
+    /**
+     * Replaces a host document that exists but never attached its port. The
+     * runtime cannot tell "the document is still starting" from "the document is
+     * a zombie left over from the previous worker", so the only way out of a
+     * missing attach is to close it and create a fresh one — once per `ensure`,
+     * then give up and surface the timeout.
+     */
+    recycleHost?: () => Promise<void>;
     idPrefix?: string;
     connectTimeoutMs?: number;
   }) {
     this.createHost = options.createHost;
+    this.recycleHost = options.recycleHost;
     this.idPrefix = options.idPrefix ?? 'infer';
     this.connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
   }
@@ -77,7 +89,12 @@ export class PortBoundInferenceLink implements InferenceLink {
 
   /** Called by the background router when the host opens its port. */
   attachPort(port: RuntimePortLike): void {
+    // The runtime can report the same port twice (a worker restart that replays
+    // the connection). Disposing a live peer to rebuild an identical one would
+    // reject every inference in flight, so attaching is idempotent.
+    if (this.attachedPort === port && this.peer !== null) return;
     this.peer?.dispose();
+    this.attachedPort = port;
     const peer = new RpcPeer<InferenceMethods, InferenceEvents>(channelFromRuntimePort(port), {
       idPrefix: this.idPrefix,
       // Downloads and inference can take minutes; deadlines are explicit.
@@ -104,9 +121,17 @@ export class PortBoundInferenceLink implements InferenceLink {
   }
 
   /** Called when the host's port disconnects; the next request reconnects. */
-  detach(): void {
+  /**
+   * Called when the host's port disconnects (`detach()` in older code was never
+   * wired, so a dead peer was reused for the rest of the worker's life). Without
+   * an argument every peer is dropped; with a port only that port's peer is, so
+   * a stale disconnect cannot kill a freshly attached host.
+   */
+  detach(port?: RuntimePortLike): void {
+    if (port !== undefined && port !== this.attachedPort) return;
     this.peer?.dispose();
     this.peer = null;
+    this.attachedPort = null;
   }
 
   async ensure(): Promise<void> {
@@ -121,7 +146,22 @@ export class PortBoundInferenceLink implements InferenceLink {
         this.cancelWaiter();
         throw new AppError('internal', 'Could not start the inference host', { cause: error });
       }
-      await attached;
+      try {
+        await attached;
+      } catch (error) {
+        if (this.recycleHost === undefined) throw error;
+        // The document claims to exist but no host port arrived: recreate it.
+        const retry = this.waitForAttach();
+        try {
+          await this.recycleHost();
+        } catch (recycleError) {
+          this.cancelWaiter();
+          throw new AppError('internal', 'Could not restart the inference host', {
+            cause: recycleError,
+          });
+        }
+        await retry;
+      }
     })();
 
     this.connecting = connecting;

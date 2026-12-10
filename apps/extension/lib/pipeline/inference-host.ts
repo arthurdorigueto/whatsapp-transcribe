@@ -71,6 +71,12 @@ export function createEngineWorkerClient(worker: Worker): EngineClient {
 export interface InferenceHostOptions {
   /** Defaults to the real `ModelStore` (fake store with `WXT_FAKE_MODELS`). */
   readonly store?: ModelStore;
+  /**
+   * State shared with the previous binding (see `InferenceHostState`). Pass it
+   * when the same document rebinds after its port went away, so the loaded
+   * engine and model survive the reconnect instead of being thrown away.
+   */
+  readonly state?: InferenceHostState;
   /** Defaults to `decodeToMono16k` with a WebAudio fallback. */
   readonly decode?: AudioDecodeFn;
   /** Defaults to a module Worker running `./engine-worker.ts`. */
@@ -81,7 +87,68 @@ export interface InferenceHostOptions {
 
 export interface InferenceHost {
   readonly peer: RpcPeer<InferenceMethods, InferenceEvents>;
+  /** The state this binding serves from; pass it to the next `serve`. */
+  readonly state: InferenceHostState;
+  /**
+   * Drops the RPC binding and fails whatever was in flight, but keeps the
+   * engine worker and its loaded model alive. Used when the host's port went
+   * away (service worker restart) and the document is about to rebind.
+   */
+  detach(): void;
+  /** Full teardown: detach plus terminating the engine worker. */
   dispose(): void;
+}
+
+/**
+ * Everything that must survive a rebind: the model store, the engine worker
+ * (with its model in memory) and the last status it reported.
+ *
+ * A port between the offscreen document and the service worker dies with the
+ * worker while the document itself keeps running, so the expensive half of the
+ * host — a multi-hundred-megabyte model loaded into wasm memory — has to live
+ * outside the `RpcPeer`. `serveInferenceHost` binds handlers to a channel;
+ * `createInferenceHostState` owns what those handlers work on.
+ */
+export interface InferenceHostState {
+  readonly store: ModelStore;
+  readonly decode: AudioDecodeFn;
+  readonly createEngine: () => EngineClient;
+  /** Created on first use, kept across rebinds, terminated by `dispose`. */
+  engine: EngineClient | null;
+  /** Last status seen, so a rebind does not have to re-probe blindly. */
+  status: EngineStatus;
+  /** Job waiting for the model, so load progress reaches the right page. */
+  loadingForJob: string | null;
+  /** Bumped by `engine.unload`; a load that started earlier is cancelled. */
+  unloadGeneration: number;
+  /** Where engine events go; `serveInferenceHost` points it at the live peer. */
+  emit: (event: string, payload: unknown) => void;
+}
+
+/** Engine event listeners are bound once per engine, not once per binding. */
+const boundEngines = new WeakSet<EngineClient>();
+
+export function createInferenceHostState(
+  options: InferenceHostOptions = {},
+): InferenceHostState {
+  return {
+    store: options.store ?? createDefaultStore(),
+    decode: options.decode ?? defaultDecode,
+    createEngine: options.createEngine ?? defaultCreateEngine,
+    engine: null,
+    status: {
+      state: 'uninitialized',
+      backend: null,
+      threads: 1,
+      simd: false,
+      modelId: null,
+    },
+    loadingForJob: null,
+    unloadGeneration: 0,
+    // Silent until a binding takes over: engine events that arrive while no
+    // port is attached have nowhere to go.
+    emit: () => undefined,
+  };
 }
 
 interface HostJob {
@@ -110,61 +177,54 @@ export function serveInferenceHost(
     // Downloads and inference are long; deadlines are the caller's business.
     timeoutMs: 0,
   });
-  const decode = options.decode ?? defaultDecode;
-  const store = options.store ?? createDefaultStore();
-  const createEngine = options.createEngine ?? defaultCreateEngine;
+  const state = options.state ?? createInferenceHostState(options);
+  const { decode, store, createEngine } = state;
 
   const jobs = new Map<string, HostJob>();
   const downloads = new Map<string, AbortController>();
-  let engine: EngineClient | null = null;
-  let engineStatus: EngineStatus = {
-    state: 'uninitialized',
-    backend: null,
-    threads: 1,
-    simd: false,
-    modelId: null,
-  };
-  /** Job currently waiting for the model, so load progress reaches its page. */
-  let loadingForJob: string | null = null;
   let disposed = false;
 
   const emit = <K extends keyof InferenceEvents & string>(
     event: K,
     payload: InferenceEvents[K],
   ): void => {
-    if (!disposed) peer.emit(event, payload);
+    if (disposed) return;
+    try {
+      peer.emit(event, payload);
+    } catch {
+      // The port died between the check and the send: the event has no reader.
+    }
   };
+  // Engine events go wherever the live binding is, not where it was at load.
+  state.emit = emit as (event: string, payload: unknown) => void;
 
   const ensureEngine = (): EngineClient => {
-    if (engine !== null) return engine;
+    const existing = state.engine;
+    if (existing !== null) return existing;
     const created = createEngine();
-    engine = created;
-    created.on('engine.status', (status) => {
-      engineStatus = status;
-      emit('engine.status', status);
-    });
-    created.on('engine.load-progress', (progress) => {
-      emit('engine.load-progress', progress);
-      if (loadingForJob !== null) {
-        emit('infer.progress', {
-          jobId: loadingForJob,
-          stage: 'loading-model',
-          fraction: progress.fraction,
-        });
-      }
-    });
+    state.engine = created;
+    if (!boundEngines.has(created)) {
+      boundEngines.add(created);
+      created.on('engine.status', (status) => {
+        state.status = status;
+        state.emit('engine.status', status);
+      });
+      created.on('engine.load-progress', (progress) => {
+        state.emit('engine.load-progress', progress);
+        if (state.loadingForJob !== null) {
+          state.emit('infer.progress', {
+            jobId: state.loadingForJob,
+            stage: 'loading-model',
+            fraction: progress.fraction,
+          });
+        }
+      });
+    }
     return created;
   };
 
-  /**
-   * Bumped by every `engine.unload`. A load that was started before it is a
-   * cancelled load: when it finishes anyway, the engine is unloaded again
-   * instead of keeping the model the user just cancelled.
-   */
-  let unloadGeneration = 0;
-
   const loadModel = async (modelId: ModelId): Promise<EngineStatus> => {
-    const generation = unloadGeneration;
+    const generation = state.unloadGeneration;
     const installed = await store.listInstalled();
     const found = installed.find((info) => info.descriptor.id === modelId);
     let descriptor: ModelDescriptor | undefined = found?.descriptor;
@@ -183,13 +243,13 @@ export function serveInferenceHost(
       descriptor,
       data: { kind: 'file', file },
     });
-    if (generation !== unloadGeneration) {
+    if (generation !== state.unloadGeneration) {
       // Cancelled while loading: release what just finished loading.
       await ensureEngine().request('engine.unload', {});
-      engineStatus = { ...engineStatus, state: 'uninitialized', modelId: null };
+      state.status = { ...state.status, state: 'uninitialized', modelId: null };
       throw new AppError('cancelled', 'O carregamento do modelo foi cancelado.');
     }
-    engineStatus = status;
+    state.status = status;
     return status;
   };
 
@@ -198,21 +258,22 @@ export function serveInferenceHost(
    * telling anyone, so the cached status can be stale. Ask the worker.
    */
   const refreshStatus = async (): Promise<EngineStatus> => {
-    if (engine !== null) engineStatus = await engine.request('engine.status', {});
-    return engineStatus;
+    const engine = state.engine;
+    if (engine !== null) state.status = await engine.request('engine.status', {});
+    return state.status;
   };
 
   const initEngine = async (maxThreads?: number): Promise<EngineStatus> => {
     await refreshStatus();
-    if (engineStatus.state === 'ready' || engineStatus.state === 'loading-model') {
-      return engineStatus;
+    if (state.status.state === 'ready' || state.status.state === 'loading-model') {
+      return state.status;
     }
     const status = await ensureEngine().request(
       'engine.init',
       maxThreads === undefined ? {} : { maxThreads },
       { timeoutMs: 60_000 },
     );
-    engineStatus = status;
+    state.status = status;
     return status;
   };
 
@@ -227,14 +288,14 @@ export function serveInferenceHost(
       await initEngine();
       if (job.cancelled) return;
 
-      loadingForJob = job.jobId;
+      state.loadingForJob = job.jobId;
       try {
         // `initEngine` may report ready for an engine that already unloaded.
         if ((await refreshStatus()).modelId !== job.modelId) {
           await loadModel(job.modelId);
         }
       } finally {
-        loadingForJob = null;
+        state.loadingForJob = null;
       }
       if (job.cancelled) return;
 
@@ -259,7 +320,7 @@ export function serveInferenceHost(
     if (modelId !== undefined && status.modelId !== modelId) {
       return loadModel(modelId);
     }
-    return engineStatus;
+    return state.status;
   });
 
   peer.handle('engine.load', async ({ modelId }) => {
@@ -268,10 +329,11 @@ export function serveInferenceHost(
   });
 
   peer.handle('engine.unload', async () => {
-    unloadGeneration += 1;
+    state.unloadGeneration += 1;
+    const engine = state.engine;
     if (engine !== null) {
       await engine.request('engine.unload', {});
-      engineStatus = { ...engineStatus, state: 'uninitialized', modelId: null };
+      state.status = { ...state.status, state: 'uninitialized', modelId: null };
     }
     return {};
   });
@@ -385,16 +447,31 @@ export function serveInferenceHost(
     return {};
   });
 
+  /**
+   * Drops this binding without touching the engine. In-flight jobs are marked
+   * cancelled so their engine results are not reported to the next peer as if
+   * a page had asked for them.
+   */
+  const detach = (): void => {
+    disposed = true;
+    for (const job of jobs.values()) job.cancelled = true;
+    jobs.clear();
+    for (const controller of downloads.values()) controller.abort();
+    downloads.clear();
+    state.loadingForJob = null;
+    state.emit = () => undefined;
+    peer.dispose();
+  };
+
   return {
     peer,
+    state,
+    detach,
     dispose: () => {
-      disposed = true;
-      for (const controller of downloads.values()) controller.abort();
-      downloads.clear();
-      jobs.clear();
-      engine?.terminate();
-      engine = null;
-      peer.dispose();
+      detach();
+      state.engine?.terminate();
+      state.engine = null;
+      state.status = { ...state.status, state: 'uninitialized', modelId: null };
     },
   };
 }

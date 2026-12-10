@@ -48,6 +48,12 @@ interface PendingJob {
 }
 
 const PAGE_RPC_TIMEOUT_MS = 60_000;
+/**
+ * A ping is answered from the background's memory, so a slow answer means the
+ * port is gone (or a stale peer is answering), never that work is in progress.
+ * Waiting the full request timeout hides a dead service worker for a minute.
+ */
+const PING_TIMEOUT_MS = 5_000;
 
 export class PageClient {
   private readonly peer: ReturnType<typeof createRpcPeerFromPort<PageMethods, PageEvents>>;
@@ -55,6 +61,8 @@ export class PageClient {
   /** Stages seen before the caller subscribed, replayed by `waitFor`. */
   private readonly earlyProgress = new Map<string, TranscribeProgress[]>();
   private readonly disposers: Array<() => void> = [];
+  private readonly closeListeners = new Set<(error: AppError) => void>();
+  private closed = false;
 
   constructor(port: RuntimePortLike) {
     this.peer = createRpcPeerFromPort<PageMethods, PageEvents>(port, {
@@ -84,6 +92,20 @@ export class PageClient {
         job?.reject(deserializeError(error));
       }),
     );
+
+    // The runtime fires this when the other side goes away: the service worker
+    // was replaced or evicted, or the background crashed. The port can never be
+    // used again, so the client has to fail whatever is in flight instead of
+    // waiting for events that will never arrive.
+    const disconnect = port.onDisconnect;
+    if (disconnect !== undefined) {
+      const onDisconnect = (): void => {
+        disconnect.removeListener(onDisconnect);
+        this.close(new AppError('network_error', 'The extension background went away'));
+      };
+      disconnect.addListener(onDisconnect);
+      this.disposers.push(() => disconnect.removeListener(onDisconnect));
+    }
   }
 
   static connect(port: RuntimePortLike): PageClient {
@@ -98,7 +120,29 @@ export class PageClient {
   }
 
   async ping(): Promise<{ protocol: number; extensionVersion: string }> {
-    return this.peer.request('page.ping', { protocol: RPC_PROTOCOL_VERSION });
+    return this.peer.request(
+      'page.ping',
+      { protocol: RPC_PROTOCOL_VERSION },
+      { timeoutMs: PING_TIMEOUT_MS },
+    );
+  }
+
+  /** True once the port went away or `dispose` was called. Never revived. */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  /**
+   * Notified once when this client stops being usable: the caller disposed it,
+   * or the port disconnected because the background went away. Whoever owns the
+   * connection uses this to build a new client instead of reusing a dead port.
+   */
+  onClosed(listener: (error: AppError) => void): () => void {
+    this.closeListeners.add(listener);
+    if (this.closed) listener(new AppError('cancelled', 'Page client is already closed'));
+    return () => {
+      this.closeListeners.delete(listener);
+    };
   }
 
   modelsInstalled(): Promise<readonly InstalledModelInfo[]> {
@@ -124,6 +168,10 @@ export class PageClient {
   async transcribe(options: TranscribeOptions): Promise<TranscriptRecord> {
     const { message, audio, signal } = options;
     if (signal?.aborted) throw new AppError('cancelled', 'Upload cancelled');
+    if (this.closed) {
+      // Transient on purpose: the queue retries instead of failing the note.
+      throw new AppError('network_error', 'The extension background is not connected');
+    }
 
     // Own-realm copy: in Firefox `Blob.arrayBuffer()` returns a foreign buffer
     // whose views cannot be sliced (see `realm.ts` in the whatsapp package).
@@ -196,12 +244,20 @@ export class PageClient {
   }
 
   dispose(): void {
+    this.close(new AppError('cancelled', 'Page client disposed'));
+  }
+
+  private close(reason: AppError): void {
+    if (this.closed) return;
+    this.closed = true;
     for (const dispose of this.disposers.splice(0)) dispose();
-    for (const job of this.pending.values()) {
-      job.reject(new AppError('cancelled', 'Page client disposed'));
-    }
+    for (const job of this.pending.values()) job.reject(reason);
     this.pending.clear();
+    this.earlyProgress.clear();
     this.peer.dispose();
+    const listeners = [...this.closeListeners];
+    this.closeListeners.clear();
+    for (const listener of listeners) listener(reason);
   }
 
   private waitFor(

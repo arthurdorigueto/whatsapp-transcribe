@@ -7,6 +7,23 @@ versions may still change behaviour).
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-10
+
+### Fixed
+
+- **Transcription no longer stops for good after Chrome puts the extension to
+  sleep.** Chrome stops the extension's background worker when it is idle or
+  the computer sleeps. The speech engine never reconnected to the new worker,
+  so the queue kept saying "A próxima começa em instantes" and clicking
+  "Transcrever" did nothing until the extension was reloaded. The engine now
+  reconnects on its own, keeping the model it already loaded, and if it still
+  cannot reach the worker it is restarted once instead of waiting forever.
+- The WhatsApp tab now notices right away when the connection to the extension
+  drops and reconnects, instead of waiting up to a minute for a request to time
+  out.
+- No more "RPC peer is disposed" error on the extension's card after the
+  background worker restarts.
+
 ## [0.1.6] - 2026-12-09
 
 ### Fixed

@@ -96,6 +96,17 @@ The difference is hidden behind the *inference link*: the background always
 talks to the inference host through the same `InferenceMethods` port API. The
 app picks a host (offscreen vs self) once, at startup.
 
+**A `wts:inference` port belongs to the service worker, not to the document.**
+When Chrome stops the worker the port dies while the offscreen document keeps
+running, so the document has to open a new one (`createHostConnection`: connect,
+serve, and on `onDisconnect` serve again with backoff). Only the RPC binding is
+rebuilt — `InferenceHostState` (model store, engine worker, last status) lives
+outside the peer, so a worker restart costs a port, not a model reload. In the
+other direction, a document that exists but never attaches its port is a zombie
+from the previous worker's lifetime: `PortBoundInferenceLink` closes and
+recreates it once (`recycleHost`) instead of waiting for a host that cannot
+arrive.
+
 Firefox ships **MV2** on purpose: an MV3 event page is killed ~30 s after the
 last event and takes the engine (~1 GB of wasm heap) with it, while a persistent
 MV2 page stays alive. Measurements and alternatives are in
@@ -335,7 +346,7 @@ Hard limits: `MAX_AUDIO_BYTES = 64 MiB` per voice note (far beyond WhatsApp's
 | `core/contracts/inference-rpc.ts` | `InferenceMethods`, `InferenceEvents`, `INFERENCE_PORT_NAME` (engine + `models.*`, owned by the inference host) |
 | `core/contracts/ui-rpc.ts` | `UiMethods`, `UiEvents`, `UI_PORT_NAME` (popup) |
 | `core/exporters/**` | `createExporter` and the five serializers |
-| `core/transport/*` | `RpcPeer`, channel adapters, base64, `AudioUploadAssembler` |
+| `core/transport/*` | `RpcPeer`, channel adapters (`RuntimePortLike` incl. optional `onDisconnect`), base64, `AudioUploadAssembler` |
 | `models` | `parseCatalog`, `loadBundledCatalog`, `resolveDownloadUrl`, `toModelDescriptor`, `createModelStore` |
 | `engine` | `createTranscriptionEngine`, `serveEngineWorker`, `decodeToMono16k` |
 | `whatsapp` | `createWhatsAppAdapter` |
@@ -349,6 +360,12 @@ Contract rules:
   on message text.
 - **Progress**: `TranscribeProgress.fraction` is `null` when the engine cannot
   estimate; the UI must render an indeterminate bar then.
+- **A port is a one-shot object.** `RuntimePortLike.onDisconnect` fires when the
+  other side goes away (page reloaded, service worker replaced, offscreen
+  document torn down) and a disconnected port can never be reused. Whoever owns
+  a peer must drop it on disconnect instead of reusing it; `RpcPeer.dispose()`
+  rejects pending calls and stops answering, and a request delivered to a
+  disposed peer is dropped without a reply.
 - **No hidden coupling**: packages never import each other's internals; only
   `@whatsapp-transcribe/core`.
 - **Changing a contract** requires a `refactor(core):` commit, and this
@@ -433,7 +450,9 @@ status(): EngineStatus
 | No WhatsApp tab open | `dump.start` rejects with `invalid_request`; the UI says to open web.whatsapp.com |
 | Engine unsupported (no wasm/SIMD) | `engine_not_ready` / `unsupported`, UI explains |
 | Video note / non-audio message | ignored by the adapter, no job created |
-| Chrome service worker evicted mid-job | port disconnect → content script retries once; jobs are not persisted (open question) |
+| Offscreen host orphaned by a worker restart | the document reconnects on `port.onDisconnect` and re-serves the same engine; if it never attaches, the background closes and recreates the document once, then reports `timeout` |
+| Chrome service worker evicted mid-job | the port disconnect closes the page client (in-flight work fails with `network_error` instead of hanging) and `createPageConnection` opens a fresh port with backoff; jobs are not persisted, so the queue retries the message (open question) |
+| Background still holding a dead port | `attachPage`/`attachUi` return the session already created for that port; `PortBoundInferenceLink.attachPort` is idempotent for the same port and `detach` is wired to `port.onDisconnect` |
 | WhatsApp DOM changed | selectors live only in `packages/whatsapp`; adapter degrades to no-op, never throws into the page |
 
 ## 10. Decisions and open questions

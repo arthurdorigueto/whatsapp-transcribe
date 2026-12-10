@@ -200,12 +200,20 @@ export class RpcPeer<M extends MethodMap, E extends EventMap = EventMap> {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.unsubscribe();
+    // Stop dispatching before tearing the channel down. Unsubscribing from a
+    // port that is already gone can throw (Firefox throws on a closed port and
+    // a dead runtime may too), and an exception here used to leave every
+    // handler registered on a peer that no longer accepts replies.
+    this.handlers.clear();
+    this.listeners.clear();
+    try {
+      this.unsubscribe();
+    } catch {
+      // The channel is already detached; there is nothing left to unsubscribe.
+    }
     for (const id of [...this.pending.keys()]) {
       this.rejectPending(id, new AppError('cancelled', 'RPC peer was disposed'));
     }
-    this.handlers.clear();
-    this.listeners.clear();
   }
 
   private nextId(): string {
@@ -219,6 +227,10 @@ export class RpcPeer<M extends MethodMap, E extends EventMap = EventMap> {
   }
 
   private receive(raw: unknown): void {
+    // A disposed peer is a dead channel. Unsubscribing is best effort (see
+    // `dispose`) and the runtime can still deliver messages that were queued
+    // before the port went away, so nothing may be dispatched here.
+    if (this.disposed) return;
     if (!isRpcMessage(raw)) return;
 
     if (raw.kind === 'request') {
@@ -239,7 +251,7 @@ export class RpcPeer<M extends MethodMap, E extends EventMap = EventMap> {
   private async dispatchRequest(message: RpcRequestMessage): Promise<void> {
     const handler = this.handlers.get(message.method);
     if (handler === undefined) {
-      this.send({
+      this.reply({
         kind: 'response',
         id: message.id,
         error: serializeError(
@@ -251,9 +263,23 @@ export class RpcPeer<M extends MethodMap, E extends EventMap = EventMap> {
 
     try {
       const result = await handler(message.params);
-      this.send({ kind: 'response', id: message.id, result });
+      this.reply({ kind: 'response', id: message.id, result });
     } catch (error) {
-      this.send({ kind: 'response', id: message.id, error: serializeError(error) });
+      this.reply({ kind: 'response', id: message.id, error: serializeError(error) });
+    }
+  }
+
+  /**
+   * Answer a request. This promise is fire-and-forget (`void this.dispatch`),
+   * so a failure to send must never escape: when the peer is disposed while a
+   * handler runs (the page reloaded, the worker went away, the port died) there
+   * is no caller left to receive the answer and no one to catch the rejection.
+   */
+  private reply(message: RpcResponseMessage): void {
+    try {
+      this.send(message);
+    } catch {
+      // See above: the channel is gone, the reply has nowhere to go.
     }
   }
 
@@ -295,6 +321,17 @@ export interface RuntimePortLike {
   onMessage: {
     addListener(listener: (message: unknown) => void): void;
     removeListener(listener: (message: unknown) => void): void;
+  };
+  /**
+   * Fired when the other side of the port goes away: the page was reloaded or
+   * closed, the service worker was replaced, the offscreen document was torn
+   * down. A port that disconnected can never reconnect, so whoever owns the
+   * peer has to drop it instead of reusing it. Optional because in-memory
+   * ports used in tests do not have a lifetime of their own.
+   */
+  onDisconnect?: {
+    addListener(listener: () => void): void;
+    removeListener(listener: () => void): void;
   };
 }
 

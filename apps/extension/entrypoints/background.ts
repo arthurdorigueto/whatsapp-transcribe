@@ -40,6 +40,7 @@ const IS_FIREFOX = import.meta.env.BROWSER === 'firefox';
 
 interface OffscreenApi {
   hasDocument?: () => Promise<boolean>;
+  closeDocument?: () => Promise<void>;
   createDocument(options: { url: string; reasons: string[]; justification: string }): Promise<void>;
 }
 
@@ -64,15 +65,27 @@ function createInferenceLink(): InferenceLink {
     });
   }
   const api = (browser as unknown as { offscreen?: OffscreenApi }).offscreen;
+  const createDocument = async (): Promise<void> => {
+    if (api === undefined) throw new Error('chrome.offscreen is not available');
+    await api.createDocument({
+      url: browser.runtime.getURL('/offscreen.html'),
+      reasons: ['WORKERS'],
+      justification: 'Transcrever áudio localmente precisa de um DOM para o worker do modelo.',
+    });
+  };
   return new PortBoundInferenceLink({
     createHost: async () => {
       if (api === undefined) throw new Error('chrome.offscreen is not available');
       if (api.hasDocument !== undefined && (await api.hasDocument())) return;
-      await api.createDocument({
-        url: browser.runtime.getURL('/offscreen.html'),
-        reasons: ['WORKERS'],
-        justification: 'Transcrever áudio localmente precisa de um DOM para o worker do modelo.',
-      });
+      await createDocument();
+    },
+    // An offscreen document that exists but never attaches its port is a
+    // zombie: its old worker was replaced and its reconnect never landed. Close
+    // it and let the fresh document connect to *this* worker instead of waiting
+    // for a host that cannot arrive.
+    recycleHost: async () => {
+      await api?.closeDocument?.();
+      await createDocument();
     },
   });
 }
@@ -110,6 +123,10 @@ export default defineBackground({
       }
       if (port.name === INFERENCE_PORT_NAME && link instanceof PortBoundInferenceLink) {
         link.attachPort(port);
+        // The host document can be torn down (or replaced) at any time. Dropping
+        // the peer means the next `infer.*` call waits for a fresh host instead
+        // of talking to a port nobody listens on.
+        port.onDisconnect.addListener(() => link.detach(port));
       }
     });
 
